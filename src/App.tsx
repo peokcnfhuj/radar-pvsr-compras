@@ -42,6 +42,11 @@ import {
 } from "./utils/radarEngine";
 import { runLiveRadarScan } from "./utils/liveMarketClient";
 import {
+  AiCancelledError,
+  callAiEndpoint,
+  type AiJobBannerState,
+} from "./utils/aiClient";
+import {
   loadAlertRules,
   loadFavorites,
   loadHistory,
@@ -53,15 +58,29 @@ import {
   saveInventory,
   saveRealListings,
 } from "./utils/storage";
-import { CategoryTurntable3D } from "./components/CategoryTurntable3D";
+import { RadarDisk3D } from "./components/RadarDisk3D";
+import {
+  DISK_CATEGORY_SLOTS,
+  type DiskCategorySlot,
+  type DiskSculptureId,
+} from "./utils/radar3dMath";
 import { RadarScanner2D } from "./components/RadarScanner2D";
 import { RadarAssistantBar } from "./components/RadarAssistantBar";
 import { QuickImportRealAd } from "./components/QuickImportRealAd";
 import { AssistedBuyModal } from "./components/AssistedBuyModal";
-import { ListingCard } from "./components/ListingCard";
+import { ListingCard, type ListingAiQaAnswer } from "./components/ListingCard";
 import { MarginCalculator } from "./components/MarginCalculator";
-import { AiStudioHub } from "./components/AiStudioHub";
-import { CompareListingsModal } from "./components/CompareListingsModal";
+import { AiStudioHub, type AiTaskRunner } from "./components/AiStudioHub";
+import {
+  CompareListingsModal,
+  type AiCompareVerdict,
+} from "./components/CompareListingsModal";
+import { AiWorkingBanner } from "./components/AiWorkingBanner";
+import {
+  AiFreeSearchBar,
+  type AiCitationLink,
+  type AiFreeSearchPayload,
+} from "./components/AiFreeSearchBar";
 import { CityPricesView } from "./components/CityPricesView";
 import { InventoryDashboard } from "./components/InventoryDashboard";
 import { HistoryView } from "./components/HistoryView";
@@ -85,7 +104,8 @@ export default function App() {
     ...ALL_MARKETPLACES,
   ]);
 
-  // Turntable & 2D Radar animation states
+  // 3D Radar Disk & 2D Radar animation states
+  const [activeSculptureId, setActiveSculptureId] = useState<DiskSculptureId>("celular");
   const [isDiskSpinning, setIsDiskSpinning] = useState<boolean>(true);
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [hasScannedOnce, setHasScannedOnce] = useState<boolean>(false);
@@ -136,6 +156,21 @@ export default function App() {
   // Feedback toast message
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
 
+  // Global AI Working Banner + AbortController + Per-Feature AI states
+  const [aiJob, setAiJob] = useState<AiJobBannerState>({
+    status: "idle",
+    taskLabel: "",
+    startedAt: null,
+    elapsedSec: 0,
+  });
+  const [topAiSearchResult, setTopAiSearchResult] = useState<AiFreeSearchPayload | null>(null);
+  const [topAiSearchSources, setTopAiSearchSources] = useState<AiCitationLink[]>([]);
+  const [topAiSearchBusy, setTopAiSearchBusy] = useState<boolean>(false);
+  const [cardAiQaById, setCardAiQaById] = useState<Record<string, ListingAiQaAnswer>>({});
+  const [activeCardQaId, setActiveCardQaId] = useState<string | null>(null);
+  const [compareAiVerdict, setCompareAiVerdict] = useState<AiCompareVerdict | null>(null);
+  const [compareAiLoading, setCompareAiLoading] = useState<boolean>(false);
+
   // Persistent localStorage state
   const [inventory, setInventory] = useState<InventoryItem[]>(() => loadInventory());
   const [favorites, setFavorites] = useState<string[]>(() => loadFavorites());
@@ -152,6 +187,128 @@ export default function App() {
 
   const scanTimerRef = useRef<number | null>(null);
   const scanAbortRef = useRef<number>(0);
+  const aiAbortRef = useRef<AbortController | null>(null);
+  const aiRunTokenRef = useRef<number>(0);
+
+  // Live 100ms stopwatch while AI is working
+  useEffect(() => {
+    if (aiJob.status !== "working" || aiJob.startedAt === null) return;
+    const startedAt = aiJob.startedAt;
+    const timer = window.setInterval(() => {
+      setAiJob((cur) => {
+        if (cur.status !== "working" || cur.startedAt !== startedAt) return cur;
+        return {
+          ...cur,
+          elapsedSec: Math.max(0, (Date.now() - startedAt) / 1000),
+        };
+      });
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [aiJob.status, aiJob.startedAt]);
+
+  useEffect(() => {
+    return () => {
+      aiAbortRef.current?.abort();
+    };
+  }, []);
+
+  // Reset AI comparison verdict whenever selected comparison items change
+  useEffect(() => {
+    setCompareAiVerdict(null);
+  }, [compareIds]);
+
+  const handleCancelAi = useCallback(() => {
+    aiRunTokenRef.current += 1;
+    aiAbortRef.current?.abort();
+    aiAbortRef.current = null;
+    setAiJob((cur) => {
+      if (cur.status !== "working") return cur;
+      const elapsedSec = cur.startedAt
+        ? Math.max(0, (Date.now() - cur.startedAt) / 1000)
+        : cur.elapsedSec;
+      return {
+        ...cur,
+        status: "cancelled",
+        elapsedSec,
+      };
+    });
+  }, []);
+
+  const runAiTask = useCallback<AiTaskRunner>(
+    async ({ taskLabel, endpoint, payload }) => {
+      // Abort any previous in-flight AI call cleanly
+      aiAbortRef.current?.abort();
+      const controller = new AbortController();
+      aiAbortRef.current = controller;
+      const token = ++aiRunTokenRef.current;
+      const startedAt = Date.now();
+
+      setAiJob({
+        status: "working",
+        taskLabel,
+        startedAt,
+        elapsedSec: 0,
+      });
+
+      try {
+        const result = await callAiEndpoint<never>({
+          endpoint,
+          payload,
+          signal: controller.signal,
+        });
+
+        const elapsedSec = Math.max(0.1, (Date.now() - startedAt) / 1000);
+        if (aiRunTokenRef.current === token) {
+          aiAbortRef.current = null;
+          setAiJob({
+            status: "done",
+            taskLabel,
+            startedAt: null,
+            elapsedSec,
+            providerLabel: [result.provider, result.model].filter(Boolean).join(" · "),
+            fromCache: result.fromCache,
+          });
+        }
+        return {
+          ok: true,
+          data: result.data,
+          fromCache: result.fromCache,
+        };
+      } catch (err) {
+        const elapsedSec = Math.max(0.1, (Date.now() - startedAt) / 1000);
+        if (err instanceof AiCancelledError || controller.signal.aborted) {
+          if (aiRunTokenRef.current === token) {
+            aiAbortRef.current = null;
+            setAiJob({
+              status: "cancelled",
+              taskLabel,
+              startedAt: null,
+              elapsedSec,
+            });
+          }
+          return { ok: false, cancelled: true };
+        }
+
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Não foi possível completar a chamada de IA.";
+
+        if (aiRunTokenRef.current === token) {
+          aiAbortRef.current = null;
+          setAiJob({
+            status: "error",
+            taskLabel,
+            startedAt: null,
+            elapsedSec,
+            detailMessage: msg,
+          });
+        }
+        return { ok: false, cancelled: false, error: msg };
+      }
+    },
+    [],
+  );
 
   const pushHistory = useCallback((entry: Omit<HistoryEntry, "id" | "timestamp">) => {
     setHistory((prev) => [
@@ -297,8 +454,26 @@ export default function App() {
   // - In "real" mode: tries live public read + builds all filtered real search URLs + locks onto real items
   // - In "exemplo" mode: animates sweep across clearly labeled example items
   const startRadarScan = useCallback(
-    async (explicitMode?: DataFeedMode) => {
+    async (
+      explicitMode?: DataFeedMode,
+      overrides?: {
+        query?: string;
+        city?: string;
+        budget?: number;
+        category?: CategoryId;
+      },
+    ) => {
       const targetMode = explicitMode ?? feedMode;
+      const effectiveQuery = overrides?.query ?? query;
+      const effectiveCity = overrides?.city ?? city;
+      const effectiveBudget = overrides?.budget ?? budget;
+      const effectiveCategory = overrides?.category ?? selectedCategory;
+      const effectiveUrls = buildMarketplaceSearchUrls(
+        effectiveQuery || effectiveCategory,
+        effectiveCity,
+        effectiveBudget,
+      );
+
       stopRadarScan();
       const runToken = ++scanAbortRef.current;
 
@@ -307,13 +482,13 @@ export default function App() {
 
       pushHistory({
         kind: "radar",
-        title: `Varredura ${targetMode === "real" ? "real" : "exemplo"}: ${query || selectedCategory}`,
-        subtitle: `${city} · Raio ${radiusKm >= 500 ? "Brasil" : `${radiusKm} km`} · ${selectedMarketplaces.length} marketplaces`,
+        title: `Varredura ${targetMode === "real" ? "real" : "exemplo"}: ${effectiveQuery || effectiveCategory}`,
+        subtitle: `${effectiveCity} · Raio ${radiusKm >= 500 ? "Brasil" : `${radiusKm} km`} · ${selectedMarketplaces.length} marketplaces`,
         payload: {
-          query,
-          city,
-          category: selectedCategory,
-          budget,
+          query: effectiveQuery,
+          city: effectiveCity,
+          category: effectiveCategory,
+          budget: effectiveBudget,
         },
       });
 
@@ -322,29 +497,29 @@ export default function App() {
           EXAMPLE_LISTINGS.filter(
             (item) =>
               selectedMarketplaces.includes(item.marketplace) &&
-              item.category === selectedCategory,
+              item.category === effectiveCategory,
           ),
         );
         runPinDiscoveryAnimation(exampleEnriched);
         return;
       }
 
-      // REAL MODE SCAN
+      // REAL MODE SCAN (non-blocking — runs in parallel with AI when triggered by Busca livre com IA)
       setScanStatuses(
         selectedMarketplaces.map((mp) => ({
           marketplace: mp,
           state: "scanning",
           foundCount: 0,
-          searchUrl: directSearchUrls[mp],
+          searchUrl: effectiveUrls[mp],
           message: "Varrendo acesso público e montando link filtrado...",
         })),
       );
 
       const scanResult = await runLiveRadarScan({
-        query: query || selectedCategory,
-        city,
-        maxPrice: budget,
-        category: selectedCategory,
+        query: effectiveQuery || effectiveCategory,
+        city: effectiveCity,
+        maxPrice: effectiveBudget,
+        category: effectiveCategory,
         marketplaces: selectedMarketplaces,
       });
 
@@ -382,7 +557,6 @@ export default function App() {
       radiusKm,
       selectedMarketplaces,
       budget,
-      directSearchUrls,
       importedRealListings,
       runPinDiscoveryAnimation,
     ],
@@ -451,10 +625,33 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [isMonitorActive, monitorIntervalSec, enrichedListings, budget, pushHistory]);
 
-  function handleSelectCategory(cat: CategoryId) {
-    setSelectedCategory(cat);
-    setQuery(CATEGORY_DEFAULT_QUERIES[cat]);
+  // Keep active 3D sculpture slot in sync whenever category changes externally
+  useEffect(() => {
+    const currentSlot = DISK_CATEGORY_SLOTS.find((s) => s.id === activeSculptureId);
+    if (!currentSlot || currentSlot.category !== selectedCategory) {
+      const match = DISK_CATEGORY_SLOTS.find((s) => s.category === selectedCategory);
+      if (match) {
+        setActiveSculptureId(match.id);
+      }
+    }
+  }, [selectedCategory, activeSculptureId]);
+
+  function handleSelectCategorySlot(slot: DiskCategorySlot) {
+    setActiveSculptureId(slot.id);
+    setSelectedCategory(slot.category);
+    setQuery(slot.defaultQuery);
     setActiveTab("analisar");
+    showToast(`Foco no disco 3D: ${slot.plaqueLabel} · Busca pronta para "${slot.defaultQuery}".`);
+  }
+
+  function handleSelectPinAndOpenCard(listing: EnrichedListing) {
+    setLockedListingId(listing.id);
+    setListFilter("todos");
+    window.setTimeout(() => {
+      document
+        .getElementById(`listing-card-${listing.id}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 60);
   }
 
   function handleSwitchFeedMode(nextMode: DataFeedMode) {
@@ -623,6 +820,172 @@ export default function App() {
     }, 60);
   }
 
+  // Top Free AI Search: launches REAL marketplace scan IMMEDIATELY in parallel with Gemini AI
+  async function handleTopAiFreeSearch(params: {
+    rawPrompt: string;
+    quickIntent: { productQuery: string; maxPrice: number; city: string };
+  }) {
+    const { rawPrompt, quickIntent } = params;
+
+    // 1. Update panel fields and launch REAL scan immediately (results & links appear BEFORE AI finishes)
+    setFeedMode("real");
+    setQuery(quickIntent.productQuery);
+    setCity(quickIntent.city);
+    setBudget(quickIntent.maxPrice);
+    void startRadarScan("real", {
+      query: quickIntent.productQuery,
+      city: quickIntent.city,
+      budget: quickIntent.maxPrice,
+    });
+
+    // 2. Call server Gemini AI in parallel, passing ONLY confirmed real listings (never example items)
+    const confirmedRealSnapshot = enrichListings([
+      ...importedRealListings,
+      ...liveFetchedListings,
+    ])
+      .items.slice(0, 8)
+      .map((it) => ({
+        title: it.title,
+        marketplace: it.marketplace,
+        price: it.price,
+        city: it.city,
+        riskLevel: it.scam.level,
+        netProfitEst: it.estimatedResale.netProfit,
+      }));
+
+    setTopAiSearchBusy(true);
+    try {
+      const outcome = await runAiTask<{
+        result: AiFreeSearchPayload;
+        sources?: AiCitationLink[];
+      }>({
+        taskLabel: `Busca livre IA: "${rawPrompt.slice(0, 42)}"`,
+        endpoint: "/api/ai/free-search",
+        payload: {
+          query: rawPrompt,
+          city: quickIntent.city,
+          budget: quickIntent.maxPrice,
+          confirmedListings: confirmedRealSnapshot,
+        },
+      });
+
+      if (!outcome.ok) return;
+
+      const aiRes = outcome.data.result;
+      setTopAiSearchResult(aiRes);
+      setTopAiSearchSources(Array.isArray(outcome.data.sources) ? outcome.data.sources : []);
+
+      if (aiRes?.categoriaSugerida) {
+        setSelectedCategory(aiRes.categoriaSugerida);
+      }
+
+      pushHistory({
+        kind: "ia_busca",
+        title: `Busca livre IA: ${rawPrompt.slice(0, 56)}`,
+        subtitle: `IA entendeu: ${aiRes?.produtoNormalizado || quickIntent.productQuery} · Teto ${formatBRL(
+          aiRes?.tetoCompraSugerido || quickIntent.maxPrice,
+        )}`,
+        payload: {
+          query: aiRes?.produtoNormalizado || quickIntent.productQuery,
+          city: aiRes?.cidadeInterpretada || quickIntent.city,
+          category: aiRes?.categoriaSugerida,
+          budget: aiRes?.tetoCompraSugerido || quickIntent.maxPrice,
+        },
+      });
+    } finally {
+      setTopAiSearchBusy(false);
+    }
+  }
+
+  // Per-card AI Q&A ("Ideias com IA" inside each listing card)
+  async function handleAskAiAboutListing(listing: EnrichedListing, question: string) {
+    setActiveCardQaId(listing.id);
+    try {
+      const outcome = await runAiTask<{
+        answer: Omit<ListingAiQaAnswer, "question">;
+      }>({
+        taskLabel: `Ideias IA · ${listing.title.slice(0, 36)}`,
+        endpoint: "/api/ai/listing-qa",
+        payload: {
+          question,
+          listing: {
+            title: listing.title,
+            marketplace: listing.marketplace,
+            city: listing.city,
+            distanceKm: listing.distanceKm,
+            price: listing.price,
+            description: listing.description,
+            isExample: listing.isExample,
+            sourceLabel: listing.sourceLabel,
+            discountVsMedianPct: listing.discountVsMedianPct,
+            scamLevel: listing.scam.level,
+            scamReasons: listing.scam.reasons,
+            defects: listing.defectsAndFinancing.defects,
+            financingFlags: listing.defectsAndFinancing.financingFlags,
+            estimatedRepairCost: listing.defectsAndFinancing.estimatedRepairCost,
+            estimatedTotalCost: listing.estimatedResale.totalCost,
+            estimatedNetProfit: listing.estimatedResale.netProfit,
+            suggestedResalePrice: listing.estimatedResale.suggestedTargetPrice,
+          },
+        },
+      });
+
+      if (!outcome.ok) return;
+
+      setCardAiQaById((prev) => ({
+        ...prev,
+        [listing.id]: {
+          question,
+          ...outcome.data.answer,
+        },
+      }));
+    } finally {
+      setActiveCardQaId((cur) => (cur === listing.id ? null : cur));
+    }
+  }
+
+  // Side-by-side AI verdict (strictly using disclosed listing fields + marking missing facts)
+  async function handleAskAiCompare(left: EnrichedListing, right: EnrichedListing) {
+    const serialize = (it: EnrichedListing) => ({
+      title: it.title,
+      marketplace: it.marketplace,
+      city: it.city,
+      distanceKm: it.distanceKm,
+      price: it.price,
+      discountVsMedianPct: it.discountVsMedianPct,
+      scamLevel: it.scam.level,
+      scamReasons: it.scam.reasons,
+      defects: it.defectsAndFinancing.defects,
+      financingFlags: it.defectsAndFinancing.financingFlags,
+      platformFeeTotal: it.estimatedResale.platformFeeTotal,
+      estimatedRepairCost: it.defectsAndFinancing.estimatedRepairCost,
+      totalCost: it.estimatedResale.totalCost,
+      suggestedResalePrice: it.estimatedResale.suggestedTargetPrice,
+      netProfit: it.estimatedResale.netProfit,
+      roiPct: it.estimatedResale.roiPct,
+      hasOriginalUrl: Boolean(it.originalUrl),
+      hasPhoto: Boolean(it.photoUrl),
+      isExample: it.isExample,
+      description: it.description.slice(0, 360),
+    });
+
+    setCompareAiLoading(true);
+    try {
+      const outcome = await runAiTask<{ verdict: AiCompareVerdict }>({
+        taskLabel: "Comparação lado a lado com IA",
+        endpoint: "/api/ai/compare",
+        payload: {
+          left: serialize(left),
+          right: serialize(right),
+        },
+      });
+      if (!outcome.ok) return;
+      setCompareAiVerdict(outcome.data.verdict);
+    } finally {
+      setCompareAiLoading(false);
+    }
+  }
+
   return (
     <div className="pvsr-space-bg min-h-screen overflow-x-clip text-[#E6EDF3]">
       {/* Top Bar: 3 clean zones (Brand — 4 single-line nav links — 1 primary CTA) */}
@@ -720,6 +1083,13 @@ export default function App() {
         </nav>
       </header>
 
+      {/* Fixed/Sticky "IA TRABALHANDO" Banner on EVERY AI call */}
+      <AiWorkingBanner
+        job={aiJob}
+        onCancel={handleCancelAi}
+        onDismiss={() => setAiJob((cur) => ({ ...cur, status: "idle" }))}
+      />
+
       {/* Main Content Container */}
       <main id="top" className="mx-auto max-w-[1320px] space-y-6 px-4 py-6 sm:px-6">
         {feedbackBanner && (
@@ -812,6 +1182,46 @@ export default function App() {
                 </button>
               </div>
             </div>
+
+            {/* FREE AI SEARCH BAR + PARALLEL REAL MARKETPLACE SCAN */}
+            <AiFreeSearchBar
+              city={city}
+              budget={budget}
+              isBusy={topAiSearchBusy}
+              result={topAiSearchResult}
+              sources={topAiSearchSources}
+              onSubmitFreeSearch={handleTopAiFreeSearch}
+              onApplyRefinedToRadar={(params) => {
+                if (params.category) setSelectedCategory(params.category);
+                if (params.query) setQuery(params.query);
+                if (params.city) setCity(params.city);
+                if (params.budget && params.budget > 0) setBudget(params.budget);
+                setFeedMode("real");
+                void startRadarScan("real", {
+                  query: params.query,
+                  city: params.city || city,
+                  budget: params.budget || budget,
+                  category: params.category || selectedCategory,
+                });
+                showToast(`Varredura real disparada para "${params.query}".`);
+              }}
+            />
+
+            {/* REAL THREE.JS 3D RADAR MAP DISK (Presentation + Live Search Targets) */}
+            <RadarDisk3D
+              selectedCategory={selectedCategory}
+              activeSculptureId={activeSculptureId}
+              onSelectCategorySlot={handleSelectCategorySlot}
+              isSpinning={isDiskSpinning}
+              onToggleSpin={() => setIsDiskSpinning((s) => !s)}
+              onPauseSpin={() => setIsDiskSpinning(false)}
+              isScanning={isScanning}
+              feedMode={feedMode}
+              discoveredListings={discoveredListings}
+              lockedListingId={lockedListingId}
+              onSelectListingPin={handleSelectPinAndOpenCard}
+              city={city}
+            />
 
             {/* REFERENCE-SITE DYNAMIC: Left Search Console + Right Sweeping 2D Radar & Talking pt-BR Assistant */}
             <div className="grid items-start gap-6 lg:grid-cols-12">
@@ -1050,7 +1460,7 @@ export default function App() {
                   discoveredCount={discoveredCount}
                   isScanning={isScanning}
                   lockedListingId={lockedListingId}
-                  onSelectPin={(item) => setLockedListingId(item.id)}
+                  onSelectPin={handleSelectPinAndOpenCard}
                   radiusKm={radiusKm}
                   city={city}
                 />
@@ -1292,47 +1702,46 @@ export default function App() {
                 </div>
               ) : (
                 <div className="space-y-3.5">
-                  {visibleFeedListings.map((listing) => (
-                    <ListingCard
-                      key={listing.id}
-                      listing={listing}
-                      isLocked={lockedListingId === listing.id}
-                      isFavorite={favorites.includes(listing.id)}
-                      isCompared={compareIds.includes(listing.id)}
-                      fitsBudget={listing.price <= budget}
-                      onLockTarget={(it) => setLockedListingId(it.id)}
-                      onToggleFavorite={handleToggleFavorite}
-                      onToggleCompare={handleToggleCompare}
-                      onOpenCalculator={(it) => {
-                        setCalcTarget({
-                          purchasePrice: it.price,
-                          repairCost: it.defectsAndFinancing.estimatedRepairCost,
-                          resalePrice: it.estimatedResale.suggestedTargetPrice,
-                          marketplace: it.marketplace,
-                          label: it.title,
-                        });
-                        document
-                          .getElementById("calculadora-margem")
-                          ?.scrollIntoView({ behavior: "smooth" });
-                      }}
-                      onAddToInventory={(it) => handleAddListingToInventory(it, false)}
-                      onStartAssistedBuy={(it) => setActiveBuyListing(it)}
-                      onDeleteRealListing={
-                        !listing.isExample ? handleDeleteRealListing : undefined
-                      }
-                    />
-                  ))}
+                  {visibleFeedListings.map((listing) => {
+                    const pinIdx = discoveredListings.findIndex((d) => d.id === listing.id);
+                    return (
+                      <ListingCard
+                        key={listing.id}
+                        listing={listing}
+                        pinNumber={pinIdx >= 0 ? pinIdx + 1 : undefined}
+                        isLocked={lockedListingId === listing.id}
+                        isFavorite={favorites.includes(listing.id)}
+                        isCompared={compareIds.includes(listing.id)}
+                        fitsBudget={listing.price <= budget}
+                        aiQaAnswer={cardAiQaById[listing.id] || null}
+                        aiQaLoading={activeCardQaId === listing.id}
+                        onAskAiAboutListing={handleAskAiAboutListing}
+                        onLockTarget={(it) => setLockedListingId(it.id)}
+                        onToggleFavorite={handleToggleFavorite}
+                        onToggleCompare={handleToggleCompare}
+                        onOpenCalculator={(it) => {
+                          setCalcTarget({
+                            purchasePrice: it.price,
+                            repairCost: it.defectsAndFinancing.estimatedRepairCost,
+                            resalePrice: it.estimatedResale.suggestedTargetPrice,
+                            marketplace: it.marketplace,
+                            label: it.title,
+                          });
+                          document
+                            .getElementById("calculadora-margem")
+                            ?.scrollIntoView({ behavior: "smooth" });
+                        }}
+                        onAddToInventory={(it) => handleAddListingToInventory(it, false)}
+                        onStartAssistedBuy={(it) => setActiveBuyListing(it)}
+                        onDeleteRealListing={
+                          !listing.isExample ? handleDeleteRealListing : undefined
+                        }
+                      />
+                    );
+                  })}
                 </div>
               )}
             </section>
-
-            {/* 3D Rotating Category Turntable Showcase (preserved full quality & interactive spin toggle) */}
-            <CategoryTurntable3D
-              selectedCategory={selectedCategory}
-              onSelectCategory={handleSelectCategory}
-              isSpinning={isDiskSpinning}
-              onToggleSpin={() => setIsDiskSpinning((s) => !s)}
-            />
 
             {/* Margin Calculator + Price History Chart */}
             <MarginCalculator
@@ -1352,6 +1761,7 @@ export default function App() {
               selectedCategory={selectedCategory}
               activeSubTab={aiSubTab}
               onChangeSubTab={setAiSubTab}
+              runAiTask={runAiTask}
               onApplyAiSearchToRadar={(params) => {
                 if (params.category) setSelectedCategory(params.category);
                 if (params.query) setQuery(params.query);
@@ -1445,6 +1855,9 @@ export default function App() {
       {isCompareOpen && (
         <CompareListingsModal
           items={compareListings}
+          aiVerdict={compareAiVerdict}
+          aiLoading={compareAiLoading}
+          onAskAiVerdict={handleAskAiCompare}
           onClose={() => setIsCompareOpen(false)}
           onRemoveItem={(id) =>
             setCompareIds((prev) => prev.filter((item) => item !== id))

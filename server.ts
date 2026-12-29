@@ -2,24 +2,20 @@ import "dotenv/config";
 import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
-import { GoogleGenAI } from "@google/genai";
+import {
+  AiServerError,
+  runAiAnalyzeListing,
+  runAiCompareListings,
+  runAiFreeSearch,
+  runAiListingQa,
+  runAiResaleIdeas,
+} from "./lib/aiServerEngine";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const FIPE_BASE = "https://parallelum.com.br/fipe/api/v1";
-
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
-    throw new Error("GEMINI_API_KEY_MISSING");
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-  });
-}
 
 function isSafePublicUrl(raw: string): boolean {
   try {
@@ -433,213 +429,99 @@ async function startServer() {
     }
   });
 
-  // 1. Busca livre com IA (com Google Search grounding)
-  app.post("/api/ai/free-search", async (req, res) => {
-    const query = String(req.body?.query || "").trim().slice(0, 320);
-    const city = String(req.body?.city || "").trim().slice(0, 80);
-    const budget = Number(req.body?.budget || 0);
-
-    if (!query) {
-      res.status(400).json({ error: "Descreva o que você deseja procurar." });
+  function sendAiError(res: express.Response, err: unknown) {
+    if (err instanceof AiServerError) {
+      res.status(err.status).json({ error: err.message, code: err.code });
       return;
     }
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Erro interno ao consultar a IA.",
+      code: "INTERNAL_ERROR",
+    });
+  }
 
+  // 1. Busca livre com IA (Flash-Lite primeiro + reserva Groq/OpenRouter + cache 10 min)
+  app.post("/api/ai/free-search", async (req, res) => {
     try {
-      const ai = getGeminiClient();
-      const systemInstruction = [
-        "Você é o analista de compras e revendas do Radar de compras e revendas PVSR no Brasil, falando em português do Brasil (pt-BR).",
-        "REGRA ABSOLUTA DE HONESTIDADE: Nunca invente anúncios específicos, vendedores, notas, disponibilidade real ou URLs falsas de anúncios.",
-        "Use a busca web apenas para referências reais de mercado e deixe claro que toda faixa de compra/revenda e margem é uma ESTIMATIVA, sem garantia de lucro.",
-        "Retorne EXCLUSIVAMENTE um objeto JSON válido (sem markdown fora do JSON) com as chaves:",
-        "{",
-        '  "produtoNormalizado": string,',
-        '  "categoriaSugerida": "Veículos" | "Celulares" | "Eletrônicos" | "Games" | "Móveis" | "Moda" | "Ferramentas" | "Casa",',
-        '  "cidadeInterpretada": string,',
-        '  "tetoCompraSugerido": number,',
-        '  "faixaMercadoEstimada": { "minimo": number, "mediana": number, "maximo": number },',
-        '  "faixaRevendaEstimada": { "conservadora": number, "otimista": number },',
-        '  "resumoEstrategico": string,',
-        '  "alertasDeGolpe": string[],',
-        '  "checklistInspecao": string[],',
-        '  "termosBuscaOtimizados": string[],',
-        '  "avisoHonestidade": string',
-        "}",
-      ].join("\n");
-
-      const prompt = [
-        `Pedido livre do usuário: "${query}"`,
-        city ? `Cidade selecionada no painel: ${city}` : "Cidade: não informada",
-        budget > 0 ? `Dinheiro disponível informado: R$ ${budget}` : "Orçamento: livre",
-        "Pesquise referências atuais de preço no mercado brasileiro de usados/seminovos para este item e responda no JSON especificado.",
-      ].join("\n");
-
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
-        input: prompt,
-        system_instruction: systemInstruction,
-        tools: [{ type: "google_search" }],
-        generation_config: { thinking_level: "low" },
-        store: false,
-      });
-
-      const parsed = extractJsonObject(interaction.output_text || "{}");
-      const sources = extractUrlCitations(interaction as never);
-
+      const exec = await runAiFreeSearch(req.body || {});
       res.json({
-        result: parsed,
-        sources,
+        result: exec.data,
+        sources: exec.sources,
+        provider: exec.provider,
+        model: exec.model,
+        cached: exec.cached,
+        elapsedMs: exec.elapsedMs,
         disclaimer:
-          "Referências baseadas em pesquisa web e estimativas de mercado. O Radar de compras e revendas PVSR não garante lucro nem disponibilidade em marketplaces.",
+          "Referências baseadas em pesquisa web e estimativas. O Radar de compras e revendas PVSR não inventa anúncios nem garante lucro.",
       });
     } catch (err) {
-      const formatted = formatApiError(err);
-      res.status(formatted.status).json({ error: formatted.message });
+      sendAiError(res, err);
     }
   });
 
   // 2. Análise de anúncio colado (texto ou link)
   app.post("/api/ai/analyze-listing", async (req, res) => {
-    const rawText = String(req.body?.text || "").trim().slice(0, 4500);
-    const rawUrl = String(req.body?.url || "").trim().slice(0, 800);
-    const city = String(req.body?.city || "").trim().slice(0, 80);
-
-    if (!rawText && !rawUrl) {
-      res.status(400).json({ error: "Cole o texto do anúncio ou informe um link válido." });
-      return;
-    }
-
-    if (rawUrl && !isSafePublicUrl(rawUrl)) {
-      res.status(400).json({ error: "Informe um link público válido começando com https:// ou http://." });
-      return;
-    }
-
     try {
-      const ai = getGeminiClient();
-      const tools: Array<{ type: "url_context" } | { type: "google_search" }> = [
-        { type: "google_search" },
-      ];
-      if (rawUrl) {
-        tools.push({ type: "url_context" });
-      }
-
-      const systemInstruction = [
-        "Você é o auditor antifraude e analista de revenda do Radar de compras e revendas PVSR (pt-BR).",
-        "REGRA ABSOLUTA DE HONESTIDADE:",
-        "- Nunca invente dados que não estejam no texto colado ou na página efetivamente lida.",
-        "- Se o link pertencer a um marketplace protegido por login ou bloqueio (como Facebook Marketplace, OLX, Shopee, Mercado Livre) e não for possível ler o conteúdo, informe claramente em leituraUrlStatus = 'bloqueada_ou_indisponivel' e peça para o usuário colar o texto do anúncio.",
-        "- Toda estimativa de reparo, valor de mercado ou revenda deve ser tratada explicitamente como ESTIMATIVA, sem garantia de lucro.",
-        "Retorne EXCLUSIVAMENTE um objeto JSON válido com:",
-        "{",
-        '  "leituraUrlStatus": "lida" | "bloqueada_ou_indisponivel" | "sem_url",',
-        '  "tituloIdentificado": string,',
-        '  "categoria": "Veículos" | "Celulares" | "Eletrônicos" | "Games" | "Móveis" | "Moda" | "Ferramentas" | "Casa",',
-        '  "precoIdentificado": number | null,',
-        '  "precoMercadoEstimado": number | null,',
-        '  "nivelRisco": "Baixo" | "Moderado" | "Alto" | "Crítico",',
-        '  "motivosRisco": string[],',
-        '  "sinaisDefeito": string[],',
-        '  "custoReparoEstimado": number,',
-        '  "sinaisFinanciamentoOuParcelas": string[],',
-        '  "precoRevendaEstimado": number | null,',
-        '  "perguntasParaVendedor": string[],',
-        '  "vereditoHonesto": string',
-        "}",
-      ].join("\n");
-
-      const prompt = [
-        rawUrl ? `Link informado pelo usuário: ${rawUrl}` : "Link: não informado",
-        rawText ? `Texto colado do anúncio:\n"""\n${rawText}\n"""` : "Texto colado: não informado",
-        city ? `Cidade de referência do comprador: ${city}` : "",
-        "Analise sinais de golpe, defeitos ocultos, financiamento/parcelas, compare com a faixa estimada de mercado no Brasil e devolva o JSON.",
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
-        input: prompt,
-        system_instruction: systemInstruction,
-        tools,
-        generation_config: { thinking_level: "low" },
-        store: false,
-      });
-
-      const parsed = extractJsonObject(interaction.output_text || "{}");
-      const sources = extractUrlCitations(interaction as never);
-
+      const exec = await runAiAnalyzeListing(req.body || {});
       res.json({
-        analysis: parsed,
-        sources,
-        disclaimer:
-          "Análise baseada exclusivamente no texto/link fornecido e estimativas de mercado. Sempre verifique o produto presencialmente ou via plataforma segura.",
+        analysis: exec.data,
+        sources: exec.sources,
+        provider: exec.provider,
+        model: exec.model,
+        cached: exec.cached,
+        elapsedMs: exec.elapsedMs,
       });
     } catch (err) {
-      const formatted = formatApiError(err);
-      res.status(formatted.status).json({ error: formatted.message });
+      sendAiError(res, err);
     }
   });
 
   // 3. Ideias com IA do que comprar para revender por orçamento e cidade
   app.post("/api/ai/resale-ideas", async (req, res) => {
-    const budget = Number(req.body?.budget || 0);
-    const city = String(req.body?.city || "São Paulo - SP").trim().slice(0, 80);
-    const category = String(req.body?.category || "Todas").trim().slice(0, 60);
-
-    if (!Number.isFinite(budget) || budget < 50) {
-      res.status(400).json({ error: "Informe um orçamento disponível de pelo menos R$ 50." });
-      return;
-    }
-
     try {
-      const ai = getGeminiClient();
-      const systemInstruction = [
-        "Você é consultor prático de compra e revenda local do Radar de compras e revendas PVSR no Brasil (pt-BR).",
-        "REGRA DE HONESTIDADE: Nunca prometa ou garanta lucro. Todas as faixas de compra, revenda e margem são ESTIMATIVAS dependentes de negociação, estado do item e demanda local.",
-        "Nunca invente anúncios específicos existentes.",
-        "Retorne EXCLUSIVAMENTE um JSON válido com:",
-        "{",
-        '  "resumo": string,',
-        '  "ideias": [',
-        "    {",
-        '      "produto": string,',
-        '      "categoria": "Veículos" | "Celulares" | "Eletrônicos" | "Games" | "Móveis" | "Moda" | "Ferramentas" | "Casa",',
-        '      "compraEstimadaMin": number,',
-        '      "compraEstimadaMax": number,',
-        '      "revendaEstimadaMin": number,',
-        '      "revendaEstimadaMax": number,',
-        '      "liquidezEstimada": "Alta" | "Média" | "Moderada",',
-        '      "ondeProcurar": string[],',
-        '      "oqueChecar": string,',
-        '      "principalRisco": string',
-        "    }",
-        "  ],",
-        '  "avisoHonestidade": string',
-        "}",
-      ].join("\n");
-
-      const prompt = `Orçamento disponível: R$ ${budget}. Cidade: ${city}. Preferência de categoria: ${category}. Gere 4 ideias realistas e bem dimensionadas ao orçamento para compra de oportunidade e revenda no Brasil.`;
-
-      const interaction = await ai.interactions.create({
-        model: "gemini-helium",
-        input: prompt,
-        system_instruction: systemInstruction,
-        tools: [{ type: "google_search" }],
-        generation_config: { thinking_level: "low" },
-        store: false,
-      });
-
-      const parsed = extractJsonObject(interaction.output_text || "{}");
-      const sources = extractUrlCitations(interaction as never);
-
+      const exec = await runAiResaleIdeas(req.body || {});
       res.json({
-        ideas: parsed,
-        sources,
-        disclaimer:
-          "Sugestões e faixas de valor são estimativas educacionais de mercado, sem garantia de venda ou lucro.",
+        ideas: exec.data,
+        sources: exec.sources,
+        provider: exec.provider,
+        model: exec.model,
+        cached: exec.cached,
+        elapsedMs: exec.elapsedMs,
       });
     } catch (err) {
-      const formatted = formatApiError(err);
-      res.status(formatted.status).json({ error: formatted.message });
+      sendAiError(res, err);
+    }
+  });
+
+  // 4. Pergunta livre com IA dentro de cada card de anúncio (Confirmado x Ideias gerais)
+  app.post("/api/ai/listing-qa", async (req, res) => {
+    try {
+      const exec = await runAiListingQa(req.body || {});
+      res.json({
+        answer: exec.data,
+        provider: exec.provider,
+        model: exec.model,
+        cached: exec.cached,
+        elapsedMs: exec.elapsedMs,
+      });
+    } catch (err) {
+      sendAiError(res, err);
+    }
+  });
+
+  // 5. Veredito da IA comparando 2 anúncios lado a lado usando só dados divulgados
+  app.post("/api/ai/compare", async (req, res) => {
+    try {
+      const exec = await runAiCompareListings(req.body || {});
+      res.json({
+        verdict: exec.data,
+        provider: exec.provider,
+        model: exec.model,
+        cached: exec.cached,
+        elapsedMs: exec.elapsedMs,
+      });
+    } catch (err) {
+      sendAiError(res, err);
     }
   });
 

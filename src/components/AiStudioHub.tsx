@@ -18,9 +18,19 @@ import {
   detectMarketplaceFromUrl,
   formatBRL,
 } from "../utils/radarEngine";
-import { fetchApiJsonSafe, fetchFipeLive } from "../utils/liveMarketClient";
+import { fetchFipeLive } from "../utils/liveMarketClient";
 
 type ToolSubTab = "colar" | "busca_ia" | "ideias_ia" | "fipe";
+
+export type AiTaskOutcome<T> =
+  | { ok: true; data: T; fromCache: boolean }
+  | { ok: false; cancelled: boolean; error?: string };
+
+export type AiTaskRunner = <T>(params: {
+  taskLabel: string;
+  endpoint: string;
+  payload: Record<string, unknown>;
+}) => Promise<AiTaskOutcome<T>>;
 
 interface AiStudioHubProps {
   city: string;
@@ -36,6 +46,7 @@ interface AiStudioHubProps {
   }) => void;
   onAddAnalyzedListingToFeed: (listing: RadarListing) => void;
   onPushHistory: (entry: Omit<HistoryEntry, "id" | "timestamp">) => void;
+  runAiTask: AiTaskRunner;
 }
 
 interface CitationSource {
@@ -114,6 +125,7 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
   onApplyAiSearchToRadar,
   onAddAnalyzedListingToFeed,
   onPushHistory,
+  runAiTask,
 }) => {
   // Paste Listing state
   const [pasteUrl, setPasteUrl] = useState("");
@@ -311,37 +323,35 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
 
     setPasteLoading(true);
     try {
-      const res = await fetchApiJsonSafe<{
+      const outcome = await runAiTask<{
         analysis: AiPasteAnalysis;
         sources?: CitationSource[];
-      }>("/api/ai/analyze-listing", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      }>({
+        taskLabel: "Análise profunda de anúncio colado",
+        endpoint: "/api/ai/analyze-listing",
+        payload: {
           text: pasteText,
           url: pasteUrl,
           city,
           category: selectedCategory,
-        }),
+        },
       });
-      if (!res.ok) {
-        if (res.staticFallback) {
+      if (!outcome.ok) {
+        if (!outcome.cancelled) {
           setPasteError(
-            "Modo site estático (sem servidor de IA): a auditoria local completa de golpe, defeitos e financiamento acima já foi executada e você pode incluir o anúncio no Radar Real normalmente.",
+            outcome.error ||
+              "Não foi possível concluir a análise com IA. A auditoria local acima continua disponível.",
           );
-          return;
         }
-        throw new Error(res.error || "Erro na análise por IA.");
+        return;
       }
-      setPasteAiResult(res.data.analysis);
-      setPasteSources(Array.isArray(res.data.sources) ? res.data.sources : []);
+      setPasteAiResult(outcome.data.analysis);
+      setPasteSources(Array.isArray(outcome.data.sources) ? outcome.data.sources : []);
       onPushHistory({
         kind: "anuncio_colado",
-        title: `Análise IA: ${res.data.analysis?.tituloIdentificado || pasteText.slice(0, 48)}`,
-        subtitle: `Risco ${res.data.analysis?.nivelRisco || "avaliado"} · ${pasteMarketplace}`,
+        title: `Análise IA: ${outcome.data.analysis?.tituloIdentificado || pasteText.slice(0, 48)}`,
+        subtitle: `Risco ${outcome.data.analysis?.nivelRisco || "avaliado"} · ${pasteMarketplace}`,
       });
-    } catch (err) {
-      setPasteError(err instanceof Error ? err.message : "Erro ao analisar anúncio.");
     } finally {
       setPasteLoading(false);
     }
@@ -393,76 +403,37 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
     setFreeLoading(true);
     setFreeError(null);
     try {
-      const res = await fetchApiJsonSafe<{
+      const outcome = await runAiTask<{
         result: AiFreeSearchResult;
         sources?: CitationSource[];
-      }>("/api/ai/free-search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: freeQuery, city, budget }),
+      }>({
+        taskLabel: `Busca livre IA: ${freeQuery.slice(0, 42)}`,
+        endpoint: "/api/ai/free-search",
+        payload: { query: freeQuery, city, budget },
       });
-      if (!res.ok) {
-        if (res.staticFallback) {
-          // Graceful static Vercel fallback: parse query locally and let user apply directly to Radar
-          const priceMatch = freeQuery.match(/r\$\s*([\d.]+)/i);
-          const parsedMax = priceMatch?.[1]
-            ? Number(priceMatch[1].replace(/\./g, "")) || budget
-            : budget;
-          const cleanProduct = freeQuery
-            .replace(/at[eé]\s*r\$\s*[\d.,]+/gi, "")
-            .replace(/perto de mim|bom pra revender|para revender/gi, "")
-            .trim();
-          setFreeResult({
-            produtoNormalizado: cleanProduct || freeQuery,
-            categoriaSugerida: selectedCategory,
-            cidadeInterpretada: city,
-            tetoCompraSugerido: parsedMax,
-            faixaMercadoEstimada: {
-              minimo: Math.round(parsedMax * 0.8),
-              mediana: Math.round(parsedMax * 1.15),
-              maximo: Math.round(parsedMax * 1.45),
-            },
-            faixaRevendaEstimada: {
-              conservadora: Math.round(parsedMax * 1.18),
-              otimista: Math.round(parsedMax * 1.32),
-            },
-            resumoEstrategico:
-              "Modo site estático (Vercel sem servidor de IA): interpretei o produto e o teto de compra localmente. Clique em 'Aplicar no Radar' para abrir os links reais filtrados nos marketplaces e importar anúncios.",
-            alertasDeGolpe: [
-              "Desconfie de anúncios mais de 40% abaixo do preço comum pedindo sinal no Pix.",
-              "Evite pagar fora da plataforma ou retirar sem testar presencialmente.",
-            ],
-            checklistInspecao: [
-              "Testar todas as funções principais e conferir nota fiscal ou procedência.",
-              "Descontar frete, taxas de venda e eventuais reparos antes de fechar.",
-            ],
-            avisoHonestidade:
-              "Interpretação local em modo estático (sem chave de servidor). Estimativas educacionais sem garantia de lucro.",
-          });
-          setFreeSources([]);
-          return;
+      if (!outcome.ok) {
+        if (!outcome.cancelled) {
+          setFreeError(outcome.error || "Não foi possível consultar a IA.");
         }
-        throw new Error(res.error || "Não foi possível consultar a IA.");
+        return;
       }
-      setFreeResult(res.data.result);
-      setFreeSources(Array.isArray(res.data.sources) ? res.data.sources : []);
+      setFreeResult(outcome.data.result);
+      setFreeSources(Array.isArray(outcome.data.sources) ? outcome.data.sources : []);
       onPushHistory({
         kind: "ia_busca",
         title: `Busca IA: ${freeQuery.slice(0, 60)}`,
         subtitle: `${city} · Teto sugerido ${
-          res.data.result?.tetoCompraSugerido
-            ? formatBRL(res.data.result.tetoCompraSugerido)
+          outcome.data.result?.tetoCompraSugerido
+            ? formatBRL(outcome.data.result.tetoCompraSugerido)
             : "sob análise"
         }`,
         payload: {
-          query: res.data.result?.produtoNormalizado || freeQuery,
-          city: res.data.result?.cidadeInterpretada || city,
-          category: res.data.result?.categoriaSugerida,
-          budget: res.data.result?.tetoCompraSugerido || budget,
+          query: outcome.data.result?.produtoNormalizado || freeQuery,
+          city: outcome.data.result?.cidadeInterpretada || city,
+          category: outcome.data.result?.categoriaSugerida,
+          budget: outcome.data.result?.tetoCompraSugerido || budget,
         },
       });
-    } catch (err) {
-      setFreeError(err instanceof Error ? err.message : "Erro na busca livre com IA.");
     } finally {
       setFreeLoading(false);
     }
@@ -472,66 +443,31 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
     setIdeasLoading(true);
     setIdeasError(null);
     try {
-      const res = await fetchApiJsonSafe<{
+      const outcome = await runAiTask<{
         ideas: AiResaleIdeasPayload;
         sources?: CitationSource[];
-      }>("/api/ai/resale-ideas", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      }>({
+        taskLabel: `Ideias de revenda (${formatBRL(budget)})`,
+        endpoint: "/api/ai/resale-ideas",
+        payload: {
           budget: Math.max(100, budget),
           city,
           category: selectedCategory,
-        }),
+        },
       });
-      if (!res.ok) {
-        if (res.staticFallback) {
-          const cap = Math.max(200, budget);
-          setIdeasResult({
-            resumo: `Modo site estático (sem servidor de IA): sugestões locais de giro rápido para caixa de ${formatBRL(cap)} em ${city} (estimativas sem garantia).`,
-            ideias: [
-              {
-                produto: cap >= 1800 ? "iPhone 13 128GB usado bom estado" : "Apple Watch SE / AirPods Pro original",
-                categoria: "Celulares",
-                compraEstimadaMin: Math.round(cap * 0.65),
-                compraEstimadaMax: Math.round(cap * 0.88),
-                revendaEstimadaMin: Math.round(cap * 0.98),
-                revendaEstimadaMax: Math.round(cap * 1.15),
-                liquidezEstimada: "Alta",
-                ondeProcurar: ["OLX", "Facebook Marketplace"],
-                oqueChecar: "Saúde de bateria, IMEI/iCloud limpo e funcionamento completo.",
-                principalRisco: "Tela paralela ou conta vinculada.",
-              },
-              {
-                produto: cap >= 1800 ? "PlayStation 5 Slim ou Nintendo Switch OLED" : "Controle DualSense / Jogos mídia física em lote",
-                categoria: "Games",
-                compraEstimadaMin: Math.round(cap * 0.55),
-                compraEstimadaMax: Math.round(cap * 0.85),
-                revendaEstimadaMin: Math.round(cap * 0.95),
-                revendaEstimadaMax: Math.round(cap * 1.14),
-                liquidezEstimada: "Alta",
-                ondeProcurar: ["OLX", "Facebook Marketplace", "Mercado Livre"],
-                oqueChecar: "Leitor de disco, drift nos controles e lacres.",
-                principalRisco: "Console banido online ou defeito intermitente.",
-              },
-            ],
-            avisoHonestidade:
-              "Sugestões locais geradas no navegador em modo estático (sem API de servidor). Sempre confira preços reais antes de comprar.",
-          });
-          setIdeasSources([]);
-          return;
+      if (!outcome.ok) {
+        if (!outcome.cancelled) {
+          setIdeasError(outcome.error || "Não foi possível gerar ideias com IA.");
         }
-        throw new Error(res.error || "Erro ao gerar ideias.");
+        return;
       }
-      setIdeasResult(res.data.ideas);
-      setIdeasSources(Array.isArray(res.data.sources) ? res.data.sources : []);
+      setIdeasResult(outcome.data.ideas);
+      setIdeasSources(Array.isArray(outcome.data.sources) ? outcome.data.sources : []);
       onPushHistory({
         kind: "ia_ideias",
         title: `Ideias IA para ${formatBRL(budget)} em ${city}`,
-        subtitle: `${res.data.ideas?.ideias?.length || 0} oportunidades sugeridas (estimativas)`,
+        subtitle: `${outcome.data.ideas?.ideias?.length || 0} oportunidades sugeridas (estimativas)`,
       });
-    } catch (err) {
-      setIdeasError(err instanceof Error ? err.message : "Erro ao gerar ideias com IA.");
     } finally {
       setIdeasLoading(false);
     }

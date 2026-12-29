@@ -89,6 +89,20 @@
   }
 }
 
+@keyframes pvsr-sonar-echo {
+  0% {
+    transform: scale(0.08);
+    opacity: 0.72;
+  }
+  70% {
+    opacity: 0.22;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
 .pvsr-turntable-rotor {
   transform-style: preserve-3d;
   animation: pvsr-orbit-spin 34s linear infinite;
@@ -118,11 +132,23 @@
   animation: pvsr-blip-ring 1.7s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
+.pvsr-sonar-echo {
+  animation: pvsr-sonar-echo 3.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.pvsr-sonar-echo-fast {
+  animation: pvsr-sonar-echo 2.1s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pvsr-turntable-rotor,
   .pvsr-turntable-billboard,
   .pvsr-radar-beam,
-  .pvsr-blip-ping {
+  .pvsr-blip-ping,
+  .pvsr-sonar-echo,
+  .pvsr-sonar-echo-fast {
     animation: none !important;
   }
 }

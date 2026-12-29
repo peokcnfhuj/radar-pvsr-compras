@@ -5,11 +5,15 @@ import {
   CheckCircle2,
   ExternalLink,
   Heart,
+  HelpCircle,
+  Loader2,
   PackagePlus,
   Scale,
+  Send,
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Trash2,
   TrendingDown,
   Wrench,
@@ -17,12 +21,24 @@ import {
 import type { EnrichedListing, RiskLevel } from "../types/radar";
 import { buildMarketplaceSearchUrls, formatBRL } from "../utils/radarEngine";
 
+export interface ListingAiQaAnswer {
+  question: string;
+  respostaCurta?: string;
+  usandoDadosConfirmados?: string[];
+  ideiasGerais?: string[];
+  faltaConfirmar?: string[];
+}
+
 interface ListingCardProps {
   listing: EnrichedListing;
+  pinNumber?: number;
   isLocked: boolean;
   isFavorite: boolean;
   isCompared: boolean;
   fitsBudget: boolean;
+  aiQaAnswer?: ListingAiQaAnswer | null;
+  aiQaLoading?: boolean;
+  onAskAiAboutListing: (listing: EnrichedListing, question: string) => void;
   onLockTarget: (listing: EnrichedListing) => void;
   onToggleFavorite: (id: string) => void;
   onToggleCompare: (id: string) => void;
@@ -67,10 +83,14 @@ function RiskLabel({ level }: { level: RiskLevel }) {
 
 export const ListingCard: React.FC<ListingCardProps> = ({
   listing,
+  pinNumber,
   isLocked,
   isFavorite,
   isCompared,
   fitsBudget,
+  aiQaAnswer,
+  aiQaLoading,
+  onAskAiAboutListing,
   onLockTarget,
   onToggleFavorite,
   onToggleCompare,
@@ -80,16 +100,28 @@ export const ListingCard: React.FC<ListingCardProps> = ({
   onDeleteRealListing,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const [isAiDrawerOpen, setIsAiDrawerOpen] = useState(false);
+  const [questionText, setQuestionText] = useState("");
   const searchUrls = buildMarketplaceSearchUrls(listing.title, listing.city, listing.price);
   const realSearchUrl =
     listing.originalUrl || listing.externalSearchUrl || searchUrls[listing.marketplace];
   const isHighRisk = listing.scam.level === "Crítico" || listing.scam.level === "Alto";
 
+  function submitCardQuestion(q: string) {
+    const clean = q.trim();
+    if (!clean) return;
+    setIsAiDrawerOpen(true);
+    setQuestionText(clean);
+    onAskAiAboutListing(listing, clean);
+  }
+
   return (
     <article
-      className={`rounded-xl border bg-[#0A1019] p-4 transition-colors sm:p-5 ${
+      id={`listing-card-${listing.id}`}
+      data-listing-pin={pinNumber ?? undefined}
+      className={`scroll-mt-24 rounded-xl border bg-[#0A1019] p-4 transition-colors sm:p-5 ${
         isLocked
-          ? "border-[#10E88A]/70 shadow-[0_0_24px_rgba(16,232,138,0.12)]"
+          ? "border-[#10E88A]/80 ring-1 ring-[#10E88A]/35 shadow-[0_0_26px_rgba(16,232,138,0.16)]"
           : isHighRisk
             ? "border-red-500/35"
             : "border-white/10 hover:border-[#D4AF37]/40"
@@ -98,6 +130,11 @@ export const ListingCard: React.FC<ListingCardProps> = ({
       {/* Top quiet unboxed metadata line */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#94A3B8]">
         <div className="flex flex-wrap items-center gap-1.5">
+          {typeof pinNumber === "number" && (
+            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-[#D4AF37]/60 bg-[#071914] px-1.5 font-mono text-[11px] font-bold text-[#10E88A]">
+              #{pinNumber}
+            </span>
+          )}
           <span className="font-semibold text-[#F3C969]">{listing.marketplace}</span>
           <span aria-hidden="true">·</span>
           <span>{listing.city}</span>
@@ -213,7 +250,7 @@ export const ListingCard: React.FC<ListingCardProps> = ({
 
         {/* Defects & Financing */}
         <div className="space-y-1">
-          <span className="inline-flex items-center gap-1.5 font-medium text-[#E2E8F0]">
+          <span className="flex items-center gap-1.5 font-medium text-[#E2E8F0]">
             <Wrench className="h-3.5 w-3.5 text-[#D4AF37]" />
             Defeitos e financiamento
           </span>
@@ -325,6 +362,20 @@ export const ListingCard: React.FC<ListingCardProps> = ({
           Registrar compra
         </button>
 
+        <button
+          type="button"
+          onClick={() => setIsAiDrawerOpen((v) => !v)}
+          aria-expanded={isAiDrawerOpen}
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            isAiDrawerOpen || aiQaAnswer
+              ? "border-[#10E88A]/60 bg-[#10E88A]/14 text-[#10E88A]"
+              : "border-[#D4AF37]/35 bg-[#0F1724] text-[#F3C969] hover:border-[#D4AF37]/70"
+          }`}
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          Ideias com IA
+        </button>
+
         {!listing.isExample && onDeleteRealListing && (
           <button
             type="button"
@@ -348,6 +399,112 @@ export const ListingCard: React.FC<ListingCardProps> = ({
           <ExternalLink className="h-3.5 w-3.5" />
         </a>
       </div>
+
+      {/* Expandable Per-Card AI Ideas / Free Question Drawer */}
+      {(isAiDrawerOpen || aiQaAnswer) && (
+        <div className="mt-3.5 space-y-3 rounded-xl border border-[#10E88A]/25 bg-[#070E16] p-3.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#10E88A]">
+              <Sparkles className="h-3.5 w-3.5" />
+              Perguntar à IA sobre este anúncio
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                "Como revendo isso mais caro?",
+                "O que conferir antes de comprar?",
+                "Vale negociar ou evitar?",
+              ].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  disabled={aiQaLoading}
+                  onClick={() => submitCardQuestion(preset)}
+                  className="rounded-md border border-white/10 bg-[#0D1420] px-2 py-1 text-[11px] text-[#CBD5E1] hover:border-[#10E88A]/50 hover:text-[#10E88A] disabled:opacity-50"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitCardQuestion(questionText);
+            }}
+            className="flex flex-col gap-2 sm:flex-row"
+          >
+            <input
+              type="text"
+              value={questionText}
+              onChange={(e) => setQuestionText(e.target.value)}
+              placeholder='Pergunta livre: ex. "como revendo isso mais caro?" ou "o que checar na entrega?"'
+              className="min-w-0 flex-1 rounded-lg border border-white/12 bg-[#0D1420] px-3 py-2 text-xs text-white placeholder:text-[#64748B] focus:border-[#10E88A] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={aiQaLoading}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#D4AF37] px-3.5 py-2 text-xs font-semibold text-[#06090F] hover:bg-[#F3C969] disabled:opacity-60 whitespace-nowrap shrink-0"
+            >
+              {aiQaLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Send className="h-3.5 w-3.5" />
+              )}
+              Perguntar
+            </button>
+          </form>
+
+          {aiQaAnswer && (
+            <div className="space-y-2.5 border-t border-white/8 pt-3">
+              {aiQaAnswer.respostaCurta && (
+                <p className="text-xs leading-relaxed text-white">
+                  <strong className="text-[#F3C969]">Resposta:</strong> {aiQaAnswer.respostaCurta}
+                </p>
+              )}
+
+              <div className="grid gap-2.5 md:grid-cols-2">
+                <div className="rounded-lg border border-[#10E88A]/30 bg-[#061410] p-2.5">
+                  <p className="inline-flex items-center gap-1 font-semibold text-[#10E88A]">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Usando dado confirmado do anúncio
+                  </p>
+                  <ul className="mt-1 space-y-1 text-[#CBD5E1]">
+                    {(aiQaAnswer.usandoDadosConfirmados?.length
+                      ? aiQaAnswer.usandoDadosConfirmados
+                      : ["Nenhum dado adicional divulgado além do preço e título."]
+                    ).map((line) => (
+                      <li key={line}>• {line}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="rounded-lg border border-[#D4AF37]/30 bg-[#14110A] p-2.5">
+                  <p className="inline-flex items-center gap-1 font-semibold text-[#F3C969]">
+                    <HelpCircle className="h-3.5 w-3.5" />
+                    Ideias gerais (não confirmadas no anúncio)
+                  </p>
+                  <ul className="mt-1 space-y-1 text-[#CBD5E1]">
+                    {(aiQaAnswer.ideiasGerais?.length
+                      ? aiQaAnswer.ideiasGerais
+                      : ["Valide presencialmente e pesquise anúncios similares antes de precificar."]
+                    ).map((line) => (
+                      <li key={line}>• {line}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              {aiQaAnswer.faltaConfirmar && aiQaAnswer.faltaConfirmar.length > 0 && (
+                <p className="text-[11px] text-[#94A3B8]">
+                  <strong className="text-amber-300">Falta confirmar com o vendedor:</strong>{" "}
+                  {aiQaAnswer.faltaConfirmar.join(" · ")}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </article>
   );
 };
