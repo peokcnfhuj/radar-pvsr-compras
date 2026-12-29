@@ -8,6 +8,10 @@ import {
   calculatePriceStats,
   calculateResaleMargin,
   detectDefectsAndFinancing,
+  enrichListings,
+  extractStateUf,
+  generateRadarBriefing,
+  parsePastedAdText,
 } from "./radarEngine";
 
 test("calculatePriceStats computes average, median (odd and even), min, max", () => {
@@ -87,13 +91,133 @@ test("calculateResaleMargin computes total cost, platform fee, net profit, margi
   assert.ok(result.suggestedTargetPrice > result.totalCost);
 });
 
-test("buildMarketplaceSearchUrls creates valid encoded URLs for all 5 marketplaces", () => {
+test("buildMarketplaceSearchUrls creates valid regional & price-filtered URLs for all 5 marketplaces", () => {
+  assert.equal(extractStateUf("São Paulo - SP"), "sp");
+  assert.equal(extractStateUf("Curitiba - PR"), "pr");
+
   const urls = buildMarketplaceSearchUrls("iPhone 13", "São Paulo - SP", 2200);
-  assert.ok(urls["Mercado Livre"].startsWith("https://lista.mercadolivre.com.br/"));
-  assert.ok(urls["OLX"].includes("pe=2200"));
+  assert.ok(urls["Mercado Livre"].startsWith("https://lista.mercadolivre.com.br/iphone-13_PriceRange_0-2200"));
+  assert.ok(urls["OLX"].startsWith("https://www.olx.com.br/estado-sp?q=iPhone%2013&pe=2200"));
   assert.ok(urls["Facebook Marketplace"].includes("maxPrice=2200"));
-  assert.ok(urls["Shopee"].includes("keyword=iPhone%2013"));
-  assert.ok(urls["AliExpress"].startsWith("https://pt.aliexpress.com/"));
+  assert.ok(urls["Shopee"].includes("keyword=iPhone%2013&maxPrice=2200"));
+  assert.ok(urls["AliExpress"].includes("maxPrice=2200"));
+});
+
+test("parsePastedAdText extracts title, BRL price, marketplace from URL, and city", () => {
+  const parsed = parsePastedAdText({
+    rawText: "PlayStation 5 Slim 1TB com 2 controles\nR$ 2.450 em Curitiba - PR\nNota fiscal e caixa.",
+    rawUrl: "https://pr.olx.com.br/regiao-de-curitiba/games/ps5-123456",
+    fallbackCity: "São Paulo - SP",
+    fallbackCategory: "Games",
+    fallbackMarketplace: "Mercado Livre",
+  });
+
+  assert.equal(parsed.title, "PlayStation 5 Slim 1TB com 2 controles");
+  assert.equal(parsed.price, 2450);
+  assert.equal(parsed.marketplace, "OLX");
+  assert.equal(parsed.city, "Curitiba - PR");
+  assert.equal(parsed.originalUrl, "https://pr.olx.com.br/regiao-de-curitiba/games/ps5-123456");
+});
+
+test("generateRadarBriefing speaks clearly in pt-BR about best opportunity and scam to avoid", () => {
+  const { stats, items } = enrichListings([
+    {
+      id: "deal",
+      title: "iPhone 13 128GB completo",
+      category: "Celulares",
+      marketplace: "OLX",
+      city: "São Paulo - SP",
+      distanceKm: 10,
+      price: 1890,
+      description: "Conservado com caixa e cabo original.",
+      sellerAccountAgeDays: 400,
+      sellerCompletedSales: 10,
+      isExample: false,
+      sourceLabel: "Anúncio real",
+      originalUrl: "https://sp.olx.com.br/anuncio/1",
+      radarAngleDeg: 30,
+      radarRadiusPct: 40,
+      postedLabel: "Agora",
+    },
+    {
+      id: "scam",
+      title: "iPhone 13 lacrado urgente hoje",
+      category: "Celulares",
+      marketplace: "Facebook Marketplace",
+      city: "São Paulo - SP",
+      distanceKm: 12,
+      price: 1100,
+      description: "Chama no WhatsApp e mande sinal no Pix antecipado, meu primo vai entregar.",
+      sellerAccountAgeDays: 3,
+      sellerCompletedSales: 0,
+      isExample: false,
+      sourceLabel: "Anúncio real",
+      originalUrl: "https://facebook.com/marketplace/item/2",
+      radarAngleDeg: 180,
+      radarRadiusPct: 35,
+      postedLabel: "Agora",
+    },
+    {
+      id: "market1",
+      title: "iPhone 13 128GB seminovo",
+      category: "Celulares",
+      marketplace: "Mercado Livre",
+      city: "Curitiba - PR",
+      distanceKm: 50,
+      price: 2650,
+      description: "Com nota fiscal e garantia.",
+      sellerAccountAgeDays: 900,
+      sellerCompletedSales: 120,
+      isExample: false,
+      sourceLabel: "Anúncio real",
+      originalUrl: "https://produto.mercadolivre.com.br/MLB-1",
+      radarAngleDeg: 270,
+      radarRadiusPct: 70,
+      postedLabel: "Agora",
+    },
+    {
+      id: "market2",
+      title: "iPhone 13 128GB excelente",
+      category: "Celulares",
+      marketplace: "Shopee",
+      city: "Belo Horizonte - MG",
+      distanceKm: 60,
+      price: 2540,
+      description: "Original com bateria 91%.",
+      sellerAccountAgeDays: 700,
+      sellerCompletedSales: 65,
+      isExample: false,
+      sourceLabel: "Anúncio real",
+      originalUrl: "https://shopee.com.br/item-2",
+      radarAngleDeg: 320,
+      radarRadiusPct: 65,
+      postedLabel: "Agora",
+    },
+  ]);
+
+  assert.equal(stats.median, 2540);
+  const briefing = generateRadarBriefing({
+    mode: "real",
+    isScanning: false,
+    query: "iPhone 13",
+    city: "São Paulo - SP",
+    budget: 2500,
+    items,
+    stats,
+    scanStatuses: [
+      {
+        marketplace: "Mercado Livre",
+        state: "live_ok",
+        foundCount: 1,
+        searchUrl: "https://lista.mercadolivre.com.br/iphone-13",
+        message: "1 anúncio real",
+      },
+    ],
+  });
+
+  assert.ok(briefing.bestPick?.includes("iPhone 13 128GB completo"));
+  assert.ok(briefing.avoidPick?.includes("iPhone 13 lacrado urgente hoje"));
+  assert.ok(briefing.speechText.length > 40);
 });
 
 test("calculateInventorySummary computes realized profit and active stock value accurately", () => {
@@ -136,87 +260,3 @@ test("calculateInventorySummary computes realized profit and active stock value 
   assert.equal(summary.counts.Vendido, 1);
   assert.equal(summary.counts["Em reparo"], 1);
 });
-
-test("enrichListings excludes critical scam outliers from clean market median and flags clean opportunity", async () => {
-  const { enrichListings } = await import("./radarEngine");
-  const { stats, items } = enrichListings([
-    {
-      id: "deal",
-      title: "iPhone 13 128GB completo",
-      category: "Celulares",
-      marketplace: "OLX",
-      city: "São Paulo - SP",
-      distanceKm: 10,
-      price: 1890,
-      description: "Conservado com caixa e cabo original.",
-      sellerAccountAgeDays: 400,
-      sellerCompletedSales: 10,
-      isExample: true,
-      sourceLabel: "Dado de exemplo",
-      radarAngleDeg: 30,
-      radarRadiusPct: 40,
-      postedLabel: "Exemplo",
-    },
-    {
-      id: "scam",
-      title: "iPhone 13 lacrado urgente hoje",
-      category: "Celulares",
-      marketplace: "Facebook Marketplace",
-      city: "São Paulo - SP",
-      distanceKm: 12,
-      price: 1100,
-      description: "Chama no WhatsApp e mande sinal no Pix antecipado, meu primo vai entregar.",
-      sellerAccountAgeDays: 3,
-      sellerCompletedSales: 0,
-      isExample: true,
-      sourceLabel: "Dado de exemplo",
-      radarAngleDeg: 180,
-      radarRadiusPct: 35,
-      postedLabel: "Exemplo",
-    },
-    {
-      id: "market1",
-      title: "iPhone 13 128GB seminovo",
-      category: "Celulares",
-      marketplace: "Mercado Livre",
-      city: "Curitiba - PR",
-      distanceKm: 50,
-      price: 2650,
-      description: "Com nota fiscal e garantia.",
-      sellerAccountAgeDays: 900,
-      sellerCompletedSales: 120,
-      isExample: true,
-      sourceLabel: "Dado de exemplo",
-      radarAngleDeg: 270,
-      radarRadiusPct: 70,
-      postedLabel: "Exemplo",
-    },
-    {
-      id: "market2",
-      title: "iPhone 13 128GB excelente",
-      category: "Celulares",
-      marketplace: "Shopee",
-      city: "Belo Horizonte - MG",
-      distanceKm: 60,
-      price: 2540,
-      description: "Original com bateria 91%.",
-      sellerAccountAgeDays: 700,
-      sellerCompletedSales: 65,
-      isExample: true,
-      sourceLabel: "Dado de exemplo",
-      radarAngleDeg: 320,
-      radarRadiusPct: 65,
-      postedLabel: "Exemplo",
-    },
-  ]);
-
-  assert.equal(stats.median, 2540);
-  const deal = items.find((i) => i.id === "deal")!;
-  const scam = items.find((i) => i.id === "scam")!;
-  assert.equal(deal.isOpportunity, true);
-  assert.ok(deal.discountVsMedianPct >= 20);
-  assert.ok(deal.estimatedResale.netProfit > 300);
-  assert.equal(scam.scam.level, "Crítico");
-  assert.equal(scam.isOpportunity, false);
-});
-

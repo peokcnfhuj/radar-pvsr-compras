@@ -1,12 +1,15 @@
 import type {
   CategoryId,
+  DataFeedMode,
   DefectAndFinancingAnalysis,
   EnrichedListing,
   InventoryItem,
   MarginInput,
   MarginResult,
   MarketplaceId,
+  MarketplaceScanStatus,
   PriceStats,
+  RadarBriefing,
   RadarListing,
   RiskLevel,
   ScamAnalysis,
@@ -42,6 +45,19 @@ export const MARKETPLACE_FEE_PRESETS: Record<
   Shopee: { feePct: 14, fixedFee: 4, label: "Shopee Padrão (~14% + R$ 4)" },
   AliExpress: { feePct: 8, fixedFee: 0, label: "AliExpress (~8%)" },
 };
+
+const VALID_UFS = new Set([
+  "ac", "al", "ap", "am", "ba", "ce", "df", "es", "go", "ma", "mt", "ms",
+  "mg", "pa", "pb", "pr", "pe", "pi", "rj", "rn", "rs", "ro", "rr", "sc",
+  "sp", "se", "to",
+]);
+
+export function extractStateUf(city: string): string | null {
+  const match = city.match(/-\s*([A-Za-z]{2})\b/);
+  if (!match) return null;
+  const uf = match[1].toLowerCase();
+  return VALID_UFS.has(uf) ? uf : null;
+}
 
 export function formatBRL(value: number): string {
   const safe = Number.isFinite(value) ? value : 0;
@@ -140,7 +156,6 @@ export function detectDefectsAndFinancing(
     }
   }
 
-  // Detect pattern like "entrada R$ 8.000 + 36x de R$ 950" or "48x de 850"
   let detectedInstallmentTotal: number | null = null;
   const entryMatch = combined.match(/entrada\s*(?:de\s*)?(?:r\$\s*)?([\d.]+)/i);
   const parcMatch = combined.match(/(\d{1,2})\s*(?:x|vezes|parcelas)\s*(?:de\s*)?(?:r\$\s*)?([\d.]+)/i);
@@ -258,7 +273,6 @@ export function calculateResaleMargin(input: MarginInput): MarginResult {
   const marginPct = resalePrice > 0 ? Math.round((netProfit / resalePrice) * 1000) / 10 : 0;
   const roiPct = totalCost > 0 ? Math.round((netProfit / totalCost) * 1000) / 10 : 0;
 
-  // Target 18% conservative and 28% target net ROI after platform fees
   const feeDivisor = Math.max(0.5, 1 - platformFeePct / 100);
   const suggestedConservativePrice = Math.round(
     (totalCost * 1.15 + resaleShipping + platformFixedFee) / feeDivisor,
@@ -285,7 +299,6 @@ export function enrichListings(listings: RadarListing[]): {
 } {
   const rawStats = calculatePriceStats(listings.map((l) => l.price));
 
-  // Preliminary scam check so obvious scam bait does not artificially depress the market median
   const cleanPrices = listings
     .filter((l) => {
       const prelim = analyzeScamRisk({
@@ -307,7 +320,7 @@ export function enrichListings(listings: RadarListing[]): {
   const resaleCeiling =
     cleanPrices.length >= 2
       ? Math.round((stats.median + stats.max) / 2)
-      : Math.round(stats.median * 1.1);
+      : Math.round(stats.median * 1.12);
 
   const items: EnrichedListing[] = listings.map((listing) => {
     const benchmark = listing.fipeReference?.value || stats.median || listing.price;
@@ -332,7 +345,6 @@ export function enrichListings(listings: RadarListing[]): {
       ? Math.round(listing.fipeReference.value * 0.96)
       : Math.max(resaleCeiling, Math.round(benchmark * 1.04));
 
-    // Assume direct / local resale (0% fee) for local deals, or moderate platform fee if above benchmark
     const resaleFeePct = listing.category === "Veículos" ? 0 : 4;
     const estimatedResale = calculateResaleMargin({
       purchasePrice: listing.price,
@@ -363,6 +375,76 @@ export function enrichListings(listings: RadarListing[]): {
   return { stats, items };
 }
 
+export function detectMarketplaceFromUrl(url: string): MarketplaceId | null {
+  const lower = url.toLowerCase();
+  if (lower.includes("mercadolivre.com") || lower.includes("mercadolibre.com")) {
+    return "Mercado Livre";
+  }
+  if (lower.includes("olx.com")) return "OLX";
+  if (lower.includes("facebook.com/marketplace") || lower.includes("fb.com")) {
+    return "Facebook Marketplace";
+  }
+  if (lower.includes("shopee.com")) return "Shopee";
+  if (lower.includes("aliexpress.com")) return "AliExpress";
+  return null;
+}
+
+export function parsePastedAdText(params: {
+  rawText: string;
+  rawUrl?: string;
+  fallbackCity: string;
+  fallbackCategory: CategoryId;
+  fallbackMarketplace: MarketplaceId;
+  manualPrice?: number;
+}): {
+  title: string;
+  price: number;
+  marketplace: MarketplaceId;
+  city: string;
+  description: string;
+  originalUrl?: string;
+} {
+  const cleanedLines = params.rawText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const detectedMp =
+    (params.rawUrl ? detectMarketplaceFromUrl(params.rawUrl) : null) ||
+    detectMarketplaceFromUrl(params.rawText) ||
+    params.fallbackMarketplace;
+
+  let price = params.manualPrice && params.manualPrice > 0 ? params.manualPrice : 0;
+  if (price <= 0) {
+    const brlMatch = params.rawText.match(/r\$\s*([\d.]+)(?:,\d{2})?/i);
+    if (brlMatch?.[1]) {
+      price = Number(brlMatch[1].replace(/\./g, "")) || 0;
+    }
+  }
+
+  const cityMatch = params.rawText.match(
+    /\b([A-ZÀ-Ú][a-zà-ú]+(?:\s+[A-ZÀ-Úa-zà-ú]+){0,2}\s*-\s*[A-Z]{2})\b/,
+  );
+
+  const titleCandidate =
+    cleanedLines.find((line) => line.length >= 6 && !/^https?:\/\//i.test(line)) ||
+    "Anúncio importado pelo usuário";
+
+  const trimmedUrl = params.rawUrl?.trim();
+  const validUrl =
+    trimmedUrl && /^https?:\/\//i.test(trimmedUrl) ? trimmedUrl : undefined;
+
+  return {
+    title: titleCandidate.slice(0, 96),
+    price,
+    marketplace: detectedMp,
+    city: cityMatch?.[1] || params.fallbackCity,
+    description:
+      params.rawText.trim() || "Anúncio importado via link original para análise.",
+    originalUrl: validUrl,
+  };
+}
+
 export function buildMarketplaceSearchUrls(
   query: string,
   city: string,
@@ -370,19 +452,134 @@ export function buildMarketplaceSearchUrls(
 ): Record<MarketplaceId, string> {
   const cleanQuery = (query || "ofertas").trim();
   const qEnc = encodeURIComponent(cleanQuery);
-  const qSlug = encodeURIComponent(cleanQuery.toLowerCase().replace(/\s+/g, "-"));
-  const cityClean = city.split("-")[0]?.trim() || "";
-  const cityEnc = encodeURIComponent(`${cleanQuery} ${cityClean}`.trim());
-  const priceSuffixML = maxPrice && maxPrice > 0 ? `_PriceRange_0-${Math.round(maxPrice)}` : "";
-  const priceParamOLX = maxPrice && maxPrice > 0 ? `&pe=${Math.round(maxPrice)}` : "";
-  const priceParamFB = maxPrice && maxPrice > 0 ? `&maxPrice=${Math.round(maxPrice)}` : "";
+  const qSlug = encodeURIComponent(
+    cleanQuery
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "ofertas",
+  );
+  const uf = extractStateUf(city);
+  const cityOnly = city.split("-")[0]?.trim() || "";
+  const olxPath = uf ? `estado-${uf}` : "brasil";
+  const olxQueryEnc = encodeURIComponent(
+    uf ? cleanQuery : `${cleanQuery} ${cityOnly}`.trim(),
+  );
+
+  const roundedMax = maxPrice && maxPrice > 0 ? Math.round(maxPrice) : 0;
+  const priceSuffixML = roundedMax > 0 ? `_PriceRange_0-${roundedMax}` : "";
+  const priceParamOLX = roundedMax > 0 ? `&pe=${roundedMax}` : "";
+  const priceParamFB = roundedMax > 0 ? `&maxPrice=${roundedMax}` : "";
+  const priceParamShopee = roundedMax > 0 ? `&maxPrice=${roundedMax}` : "";
+  const priceParamAli = roundedMax > 0 ? `?SearchText=${qEnc}&maxPrice=${roundedMax}` : `?SearchText=${qEnc}`;
 
   return {
     "Mercado Livre": `https://lista.mercadolivre.com.br/${qSlug}${priceSuffixML}`,
-    OLX: `https://www.olx.com.br/brasil?q=${cityEnc}${priceParamOLX}`,
+    OLX: `https://www.olx.com.br/${olxPath}?q=${olxQueryEnc}${priceParamOLX}`,
     "Facebook Marketplace": `https://www.facebook.com/marketplace/search/?query=${qEnc}${priceParamFB}`,
-    Shopee: `https://shopee.com.br/search?keyword=${qEnc}`,
-    AliExpress: `https://pt.aliexpress.com/w/wholesale-${qSlug}.html`,
+    Shopee: `https://shopee.com.br/search?keyword=${qEnc}${priceParamShopee}`,
+    AliExpress: `https://pt.aliexpress.com/w/wholesale-${qSlug}.html${priceParamAli}`,
+  };
+}
+
+export function generateRadarBriefing(params: {
+  mode: DataFeedMode;
+  isScanning: boolean;
+  query: string;
+  city: string;
+  budget: number;
+  items: EnrichedListing[];
+  stats: PriceStats;
+  scanStatuses: MarketplaceScanStatus[];
+}): RadarBriefing {
+  const { mode, isScanning, query, city, budget, items, stats, scanStatuses } = params;
+  const productLabel = query.trim() || "seu produto";
+
+  if (isScanning) {
+    const headline = `Varredura em andamento para ${productLabel}`;
+    const statusLine = `Estou varrendo ${scanStatuses.length || 5} marketplaces em ${city} com caixa de até ${formatBRL(budget)} e preparando os links oficiais filtrados.`;
+    return {
+      headline,
+      statusLine,
+      bestPick: null,
+      avoidPick: null,
+      nextStep: "Aguarde a trava de mira nos alvos ou clique em Parar busca a qualquer momento.",
+      speechText: `${headline}. ${statusLine}`,
+    };
+  }
+
+  const liveCount = scanStatuses.reduce((acc, s) => acc + s.foundCount, 0);
+  const blockedNames = scanStatuses
+    .filter((s) => s.state === "blocked_open_direct" || s.state === "manual_only")
+    .map((s) => s.marketplace.replace("Facebook Marketplace", "Facebook"));
+
+  if (items.length === 0) {
+    const headline =
+      mode === "real"
+        ? `Busca real pronta para ${productLabel} em ${city}`
+        : `Nenhum item de exemplo neste filtro`;
+    const statusLine =
+      mode === "real"
+        ? blockedNames.length > 0
+          ? `As plataformas ${blockedNames.join(", ")} bloquearam leitura automática sem login. Montei os links reais filtrados abaixo — abra os marketplaces, copie um anúncio real e cole aqui para auditar risco e lucro na hora.`
+          : `Aperte Radar para tentar leitura pública ao vivo e gerar os links diretos filtrados de cada marketplace para ${productLabel}.`
+        : "Amplie os filtros ou volte para o Modo Real para buscar anúncios verdadeiros.";
+
+    return {
+      headline,
+      statusLine,
+      bestPick: null,
+      avoidPick: null,
+      nextStep:
+        "Abra a busca real nos botões abaixo ou cole o link/texto de um anúncio real para colocá-lo no Radar.",
+      speechText: `${headline}. ${statusLine}`,
+    };
+  }
+
+  const safeOpportunities = items
+    .filter((i) => i.scam.level !== "Crítico" && i.scam.level !== "Alto")
+    .sort((a, b) => b.estimatedResale.netProfit - a.estimatedResale.netProfit);
+
+  const best = safeOpportunities[0] || null;
+  const risky = items
+    .filter((i) => i.scam.level === "Crítico" || i.scam.level === "Alto")
+    .sort((a, b) => b.scam.score - a.scam.score)[0] || null;
+
+  const modeTag = mode === "exemplo" ? " (modo demonstração)" : " no fluxo real";
+  const headline = `${items.length} alvo(s) analisado(s)${modeTag} · Preço comum ${formatBRL(stats.median)}`;
+
+  const statusLine =
+    mode === "real"
+      ? liveCount > 0
+        ? `Li ${liveCount} anúncio(s) real(is) ao vivo e analisei o conjunto com mediana de ${formatBRL(stats.median)} (menor ${formatBRL(stats.min)}, maior ${formatBRL(stats.max)}).`
+        : `Analisei ${items.length} anúncio(s) real(is) importado(s) por você. Mediana atual em ${formatBRL(stats.median)}${blockedNames.length > 0 ? `; para ${blockedNames.join(", ")}, use os links diretos abaixo.` : "."}`
+      : `Exibindo ${items.length} itens de exemplo separados do fluxo real para você testar a dinâmica do Radar. Mediana de referência: ${formatBRL(stats.median)}.`;
+
+  const bestPick = best
+    ? best.estimatedResale.netProfit > 0
+      ? `Vale olhar primeiro: "${best.title}" por ${formatBRL(best.price)} no ${best.marketplace}${best.discountVsMedianPct > 0 ? ` (${best.discountVsMedianPct}% abaixo do comum)` : ""}, risco ${best.scam.level} e lucro líquido estimado de ${formatBRL(best.estimatedResale.netProfit)}.`
+      : `Mais equilibrado no momento: "${best.title}" por ${formatBRL(best.price)} (${best.marketplace}, risco ${best.scam.level}), mas negocie abaixo de ${formatBRL(Math.max(50, Math.round(best.price * 0.85)))} para abrir margem de revenda.`
+    : null;
+
+  const avoidPick = risky
+    ? `Melhor evitar: "${risky.title}" por ${formatBRL(risky.price)} (${risky.marketplace}) — Risco ${risky.scam.level}: ${risky.scam.reasons[0]}`
+    : null;
+
+  const nextStep =
+    mode === "real"
+      ? "Clique em Comprar no anúncio real desejado para revisar o resumo e concluir direto na plataforma original."
+      : "Alterne para o Modo Real e aperte Radar para buscar e importar anúncios verdadeiros.";
+
+  const speechParts = [headline, statusLine, bestPick, avoidPick].filter(Boolean);
+
+  return {
+    headline,
+    statusLine,
+    bestPick,
+    avoidPick,
+    nextStep,
+    speechText: speechParts.join(" "),
   };
 }
 

@@ -2,6 +2,7 @@ import type {
   HistoryEntry,
   InventoryItem,
   MonitorAlertRule,
+  RadarListing,
 } from "../types/radar";
 import {
   INITIAL_HISTORY,
@@ -14,6 +15,7 @@ const KEYS = {
   favorites: "radar_pvsr_favorites_v1",
   history: "radar_pvsr_history_v1",
   alerts: "radar_pvsr_alerts_v1",
+  realListings: "radar_pvsr_real_listings_v1",
 } as const;
 
 function safeLoad<T>(key: string, fallback: T): T {
@@ -66,4 +68,12 @@ export function loadAlertRules(): MonitorAlertRule[] {
 
 export function saveAlertRules(rules: MonitorAlertRule[]): void {
   safeSave(KEYS.alerts, rules);
+}
+
+export function loadRealListings(): RadarListing[] {
+  return safeLoad<RadarListing[]>(KEYS.realListings, []);
+}
+
+export function saveRealListings(listings: RadarListing[]): void {
+  safeSave(KEYS.realListings, listings.slice(0, 40));
 }

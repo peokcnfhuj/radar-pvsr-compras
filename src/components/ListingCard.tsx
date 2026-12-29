@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   AlertTriangle,
   Calculator,
@@ -9,6 +9,8 @@ import {
   Scale,
   ShieldAlert,
   ShieldCheck,
+  ShoppingBag,
+  Trash2,
   TrendingDown,
   Wrench,
 } from "lucide-react";
@@ -26,6 +28,8 @@ interface ListingCardProps {
   onToggleCompare: (id: string) => void;
   onOpenCalculator: (listing: EnrichedListing) => void;
   onAddToInventory: (listing: EnrichedListing) => void;
+  onStartAssistedBuy: (listing: EnrichedListing) => void;
+  onDeleteRealListing?: (id: string) => void;
 }
 
 function RiskLabel({ level }: { level: RiskLevel }) {
@@ -72,9 +76,13 @@ export const ListingCard: React.FC<ListingCardProps> = ({
   onToggleCompare,
   onOpenCalculator,
   onAddToInventory,
+  onStartAssistedBuy,
+  onDeleteRealListing,
 }) => {
+  const [imgFailed, setImgFailed] = useState(false);
   const searchUrls = buildMarketplaceSearchUrls(listing.title, listing.city, listing.price);
-  const realSearchUrl = listing.externalSearchUrl || searchUrls[listing.marketplace];
+  const realSearchUrl =
+    listing.originalUrl || listing.externalSearchUrl || searchUrls[listing.marketplace];
   const isHighRisk = listing.scam.level === "Crítico" || listing.scam.level === "Alto";
 
   return (
@@ -121,19 +129,30 @@ export const ListingCard: React.FC<ListingCardProps> = ({
         </button>
       </div>
 
-      {/* Main row: Title + Price */}
+      {/* Main row: Optional real photo + Title + Price */}
       <div className="mt-2.5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0 flex-1">
-          <button
-            type="button"
-            onClick={() => onLockTarget(listing)}
-            className="text-left font-display text-base font-semibold leading-snug text-white transition-colors hover:text-[#10E88A] sm:text-lg"
-          >
-            {listing.title}
-          </button>
-          <p className="mt-1 text-sm leading-relaxed text-[#A8B3C4]">
-            {listing.description}
-          </p>
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          {listing.photoUrl && !imgFailed && (
+            <img
+              src={listing.photoUrl}
+              alt={listing.title}
+              referrerPolicy="no-referrer"
+              onError={() => setImgFailed(true)}
+              className="h-16 w-16 shrink-0 rounded-lg border border-white/10 bg-[#0D1420] object-cover sm:h-20 sm:w-20"
+            />
+          )}
+          <div className="min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => onLockTarget(listing)}
+              className="text-left font-display text-base font-semibold leading-snug text-white transition-colors hover:text-[#10E88A] sm:text-lg"
+            >
+              {listing.title}
+            </button>
+            <p className="mt-1 text-sm leading-relaxed text-[#A8B3C4]">
+              {listing.description}
+            </p>
+          </div>
         </div>
 
         <div className="shrink-0 sm:text-right">
@@ -263,6 +282,17 @@ export const ListingCard: React.FC<ListingCardProps> = ({
 
       {/* Action bar */}
       <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-white/8 pt-3">
+        {!listing.isExample && (
+          <button
+            type="button"
+            onClick={() => onStartAssistedBuy(listing)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#10E88A] px-3.5 py-1.5 text-xs font-semibold text-[#04110B] shadow-[0_0_16px_rgba(16,232,138,0.22)] transition-colors hover:bg-[#34F5A0] whitespace-nowrap shrink-0"
+          >
+            <ShoppingBag className="h-3.5 w-3.5" />
+            Comprar
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => onToggleCompare(listing.id)}
@@ -295,13 +325,26 @@ export const ListingCard: React.FC<ListingCardProps> = ({
           Registrar compra
         </button>
 
+        {!listing.isExample && onDeleteRealListing && (
+          <button
+            type="button"
+            onClick={() => onDeleteRealListing(listing.id)}
+            aria-label={`Remover ${listing.title} da lista real`}
+            className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-[#94A3B8] hover:border-red-500/40 hover:text-red-400 whitespace-nowrap shrink-0"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        )}
+
         <a
           href={realSearchUrl}
           target="_blank"
           rel="noopener noreferrer"
           className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-[#94A3B8] transition-colors hover:border-[#D4AF37]/45 hover:text-[#F3C969] whitespace-nowrap shrink-0"
         >
-          Abrir busca real no {listing.marketplace}
+          {listing.originalUrl
+            ? `Ver anúncio original (${listing.marketplace})`
+            : `Abrir busca real no ${listing.marketplace}`}
           <ExternalLink className="h-3.5 w-3.5" />
         </a>
       </div>

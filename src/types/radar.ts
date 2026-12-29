@@ -21,6 +21,23 @@ export type InventoryStatus = "Comprado" | "Em reparo" | "Anunciado" | "Vendido"
 
 export type ActiveTab = "analisar" | "cidades" | "dashboard" | "historico";
 
+export type DataFeedMode = "real" | "exemplo";
+
+export type MarketplaceScanState =
+  | "idle"
+  | "scanning"
+  | "live_ok"
+  | "blocked_open_direct"
+  | "manual_only";
+
+export interface MarketplaceScanStatus {
+  marketplace: MarketplaceId;
+  state: MarketplaceScanState;
+  foundCount: number;
+  searchUrl: string;
+  message: string;
+}
+
 export interface RadarListing {
   id: string;
   title: string;
@@ -30,6 +47,9 @@ export interface RadarListing {
   distanceKm: number;
   price: number;
   description: string;
+  photoUrl?: string;
+  originalUrl?: string;
+  sellerName?: string;
   sellerAccountAgeDays: number;
   sellerCompletedSales: number;
   hasSuspiciousPhotoText?: boolean;
@@ -56,7 +76,7 @@ export interface PriceStats {
 }
 
 export interface ScamAnalysis {
-  score: number; // 0-100 internal severity
+  score: number;
   level: RiskLevel;
   reasons: string[];
 }
@@ -98,6 +118,15 @@ export interface EnrichedListing extends RadarListing {
   estimatedResale: MarginResult;
 }
 
+export interface RadarBriefing {
+  headline: string;
+  statusLine: string;
+  bestPick: string | null;
+  avoidPick: string | null;
+  nextStep: string;
+  speechText: string;
+}
+
 export interface InventoryItem {
   id: string;
   title: string;
@@ -112,6 +141,7 @@ export interface InventoryItem {
   sellingFees: number;
   dateAdded: string;
   notes: string;
+  originalUrl?: string;
   isExample?: boolean;
 }
 
@@ -127,7 +157,7 @@ export interface MonitorAlertRule {
 
 export interface HistoryEntry {
   id: string;
-  kind: "radar" | "anuncio_colado" | "ia_busca" | "ia_ideias" | "fipe" | "alerta";
+  kind: "radar" | "anuncio_colado" | "ia_busca" | "ia_ideias" | "fipe" | "alerta" | "compra";
   title: string;
   subtitle: string;
   timestamp: string;

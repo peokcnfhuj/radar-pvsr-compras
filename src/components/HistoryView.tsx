@@ -15,11 +15,12 @@ interface HistoryViewProps {
 
 const KIND_LABELS: Record<HistoryEntry["kind"], string> = {
   radar: "Varredura Radar",
-  anuncio_colado: "Anúncio colado",
+  anuncio_colado: "Anúncio importado",
   ia_busca: "Busca livre IA",
   ia_ideias: "Ideias IA",
   fipe: "Tabela FIPE",
   alerta: "Alerta monitor",
+  compra: "Compra assistida",
 };
 
 export const HistoryView: React.FC<HistoryViewProps> = ({
@@ -64,7 +65,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             [
               ["todos", "Todos"],
               ["radar", "Varreduras"],
-              ["anuncio_colado", "Anúncios colados"],
+              ["anuncio_colado", "Importados"],
+              ["compra", "Compras"],
               ["ia_busca", "Busca IA"],
               ["fipe", "FIPE"],
               ["alerta", "Alertas"],

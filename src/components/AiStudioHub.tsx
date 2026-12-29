@@ -15,8 +15,10 @@ import type { CategoryId, HistoryEntry, MarketplaceId, RadarListing } from "../t
 import {
   analyzeScamRisk,
   detectDefectsAndFinancing,
+  detectMarketplaceFromUrl,
   formatBRL,
 } from "../utils/radarEngine";
+import { fetchApiJsonSafe, fetchFipeLive } from "../utils/liveMarketClient";
 
 type ToolSubTab = "colar" | "busca_ia" | "ideias_ia" | "fipe";
 
@@ -182,7 +184,7 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
       }
     : null;
 
-  // Load FIPE brands when user opens FIPE tab
+  // Load FIPE brands when user opens FIPE tab (works both with Express backend and static Vercel)
   useEffect(() => {
     if (activeSubTab !== "fipe") return;
     let cancelled = false;
@@ -197,11 +199,11 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
       setSelectedYear("");
       setFipeValue(null);
       try {
-        const res = await fetch(`/api/fipe/brands?vehicleType=${fipeType}`);
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || "Falha ao consultar Tabela FIPE");
+        const res = await fetchFipeLive<FipeOption[]>("brands", {
+          vehicleType: fipeType,
+        });
         if (!cancelled) {
-          setFipeBrands(Array.isArray(json.data) ? json.data : []);
+          setFipeBrands(Array.isArray(res.data) ? res.data : []);
         }
       } catch (err) {
         if (!cancelled) {
@@ -230,12 +232,11 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
     setFipeLoading(true);
     setFipeError(null);
     try {
-      const res = await fetch(
-        `/api/fipe/models?vehicleType=${fipeType}&brandCode=${brandCode}`,
-      );
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Erro ao carregar modelos.");
-      setFipeModels(Array.isArray(json.data?.modelos) ? json.data.modelos : []);
+      const res = await fetchFipeLive<{ modelos?: FipeOption[] }>("models", {
+        vehicleType: fipeType,
+        brandCode,
+      });
+      setFipeModels(Array.isArray(res.data?.modelos) ? res.data.modelos : []);
     } catch (err) {
       setFipeError(err instanceof Error ? err.message : "Erro ao carregar modelos.");
     } finally {
@@ -252,12 +253,12 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
     setFipeLoading(true);
     setFipeError(null);
     try {
-      const res = await fetch(
-        `/api/fipe/years?vehicleType=${fipeType}&brandCode=${selectedBrand}&modelCode=${modelCode}`,
-      );
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Erro ao carregar anos.");
-      setFipeYears(Array.isArray(json.data) ? json.data : []);
+      const res = await fetchFipeLive<FipeOption[]>("years", {
+        vehicleType: fipeType,
+        brandCode: selectedBrand,
+        modelCode,
+      });
+      setFipeYears(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       setFipeError(err instanceof Error ? err.message : "Erro ao carregar anos.");
     } finally {
@@ -272,16 +273,17 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
     setFipeLoading(true);
     setFipeError(null);
     try {
-      const res = await fetch(
-        `/api/fipe/value?vehicleType=${fipeType}&brandCode=${selectedBrand}&modelCode=${selectedModel}&yearCode=${yearCode}`,
-      );
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Erro ao buscar valor FIPE.");
-      setFipeValue(json.data);
+      const res = await fetchFipeLive<FipeResult>("value", {
+        vehicleType: fipeType,
+        brandCode: selectedBrand,
+        modelCode: selectedModel,
+        yearCode,
+      });
+      setFipeValue(res.data);
       onPushHistory({
         kind: "fipe",
-        title: `FIPE: ${json.data.Marca} ${json.data.Modelo} (${json.data.AnoModelo})`,
-        subtitle: `Valor oficial ${json.data.Valor} · Código ${json.data.CodigoFipe}`,
+        title: `FIPE: ${res.data.Marca} ${res.data.Modelo} (${res.data.AnoModelo})`,
+        subtitle: `Valor oficial ${res.data.Valor} · Código ${res.data.CodigoFipe}`,
       });
     } catch (err) {
       setFipeError(err instanceof Error ? err.message : "Erro ao buscar valor FIPE.");
@@ -309,7 +311,10 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
 
     setPasteLoading(true);
     try {
-      const res = await fetch("/api/ai/analyze-listing", {
+      const res = await fetchApiJsonSafe<{
+        analysis: AiPasteAnalysis;
+        sources?: CitationSource[];
+      }>("/api/ai/analyze-listing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -319,14 +324,21 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
           category: selectedCategory,
         }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Erro na análise por IA.");
-      setPasteAiResult(json.analysis);
-      setPasteSources(Array.isArray(json.sources) ? json.sources : []);
+      if (!res.ok) {
+        if (res.staticFallback) {
+          setPasteError(
+            "Modo site estático (sem servidor de IA): a auditoria local completa de golpe, defeitos e financiamento acima já foi executada e você pode incluir o anúncio no Radar Real normalmente.",
+          );
+          return;
+        }
+        throw new Error(res.error || "Erro na análise por IA.");
+      }
+      setPasteAiResult(res.data.analysis);
+      setPasteSources(Array.isArray(res.data.sources) ? res.data.sources : []);
       onPushHistory({
         kind: "anuncio_colado",
-        title: `Análise IA: ${json.analysis?.tituloIdentificado || pasteText.slice(0, 48)}`,
-        subtitle: `Risco ${json.analysis?.nivelRisco || "avaliado"} · ${pasteMarketplace}`,
+        title: `Análise IA: ${res.data.analysis?.tituloIdentificado || pasteText.slice(0, 48)}`,
+        subtitle: `Risco ${res.data.analysis?.nivelRisco || "avaliado"} · ${pasteMarketplace}`,
       });
     } catch (err) {
       setPasteError(err instanceof Error ? err.message : "Erro ao analisar anúncio.");
@@ -341,6 +353,12 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
       setPasteError("Informe o preço do anúncio (no texto ou no campo Preço) para incluir no Radar.");
       return;
     }
+    const cleanUrl = pasteUrl.trim();
+    const validOriginalUrl = /^https?:\/\//i.test(cleanUrl) ? cleanUrl : undefined;
+    const detectedMp =
+      (validOriginalUrl ? detectMarketplaceFromUrl(validOriginalUrl) : null) ||
+      pasteMarketplace;
+
     const newListing: RadarListing = {
       id: `user-${Date.now()}`,
       title:
@@ -348,16 +366,17 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
         pasteText.split("\n")[0]?.slice(0, 72) ||
         "Anúncio colado pelo usuário",
       category: pasteAiResult?.categoria || selectedCategory,
-      marketplace: pasteMarketplace,
+      marketplace: detectedMp,
       city,
       distanceKm: 5,
       price: finalPrice,
       description: pasteText || "Anúncio inserido via link pelo usuário.",
+      originalUrl: validOriginalUrl,
       sellerAccountAgeDays: 180,
       sellerCompletedSales: 2,
       isExample: false,
-      sourceLabel: "Anúncio colado por você",
-      externalSearchUrl: pasteUrl || undefined,
+      sourceLabel: `Anúncio real importado · ${detectedMp}`,
+      externalSearchUrl: validOriginalUrl,
       radarAngleDeg: Math.floor(Math.random() * 340) + 10,
       radarRadiusPct: 38,
       postedLabel: "Inserido agora",
@@ -374,28 +393,72 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
     setFreeLoading(true);
     setFreeError(null);
     try {
-      const res = await fetch("/api/ai/free-search", {
+      const res = await fetchApiJsonSafe<{
+        result: AiFreeSearchResult;
+        sources?: CitationSource[];
+      }>("/api/ai/free-search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query: freeQuery, city, budget }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Não foi possível consultar a IA.");
-      setFreeResult(json.result);
-      setFreeSources(Array.isArray(json.sources) ? json.sources : []);
+      if (!res.ok) {
+        if (res.staticFallback) {
+          // Graceful static Vercel fallback: parse query locally and let user apply directly to Radar
+          const priceMatch = freeQuery.match(/r\$\s*([\d.]+)/i);
+          const parsedMax = priceMatch?.[1]
+            ? Number(priceMatch[1].replace(/\./g, "")) || budget
+            : budget;
+          const cleanProduct = freeQuery
+            .replace(/at[eé]\s*r\$\s*[\d.,]+/gi, "")
+            .replace(/perto de mim|bom pra revender|para revender/gi, "")
+            .trim();
+          setFreeResult({
+            produtoNormalizado: cleanProduct || freeQuery,
+            categoriaSugerida: selectedCategory,
+            cidadeInterpretada: city,
+            tetoCompraSugerido: parsedMax,
+            faixaMercadoEstimada: {
+              minimo: Math.round(parsedMax * 0.8),
+              mediana: Math.round(parsedMax * 1.15),
+              maximo: Math.round(parsedMax * 1.45),
+            },
+            faixaRevendaEstimada: {
+              conservadora: Math.round(parsedMax * 1.18),
+              otimista: Math.round(parsedMax * 1.32),
+            },
+            resumoEstrategico:
+              "Modo site estático (Vercel sem servidor de IA): interpretei o produto e o teto de compra localmente. Clique em 'Aplicar no Radar' para abrir os links reais filtrados nos marketplaces e importar anúncios.",
+            alertasDeGolpe: [
+              "Desconfie de anúncios mais de 40% abaixo do preço comum pedindo sinal no Pix.",
+              "Evite pagar fora da plataforma ou retirar sem testar presencialmente.",
+            ],
+            checklistInspecao: [
+              "Testar todas as funções principais e conferir nota fiscal ou procedência.",
+              "Descontar frete, taxas de venda e eventuais reparos antes de fechar.",
+            ],
+            avisoHonestidade:
+              "Interpretação local em modo estático (sem chave de servidor). Estimativas educacionais sem garantia de lucro.",
+          });
+          setFreeSources([]);
+          return;
+        }
+        throw new Error(res.error || "Não foi possível consultar a IA.");
+      }
+      setFreeResult(res.data.result);
+      setFreeSources(Array.isArray(res.data.sources) ? res.data.sources : []);
       onPushHistory({
         kind: "ia_busca",
         title: `Busca IA: ${freeQuery.slice(0, 60)}`,
         subtitle: `${city} · Teto sugerido ${
-          json.result?.tetoCompraSugerido
-            ? formatBRL(json.result.tetoCompraSugerido)
+          res.data.result?.tetoCompraSugerido
+            ? formatBRL(res.data.result.tetoCompraSugerido)
             : "sob análise"
         }`,
         payload: {
-          query: json.result?.produtoNormalizado || freeQuery,
-          city: json.result?.cidadeInterpretada || city,
-          category: json.result?.categoriaSugerida,
-          budget: json.result?.tetoCompraSugerido || budget,
+          query: res.data.result?.produtoNormalizado || freeQuery,
+          city: res.data.result?.cidadeInterpretada || city,
+          category: res.data.result?.categoriaSugerida,
+          budget: res.data.result?.tetoCompraSugerido || budget,
         },
       });
     } catch (err) {
@@ -409,7 +472,10 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
     setIdeasLoading(true);
     setIdeasError(null);
     try {
-      const res = await fetch("/api/ai/resale-ideas", {
+      const res = await fetchApiJsonSafe<{
+        ideas: AiResaleIdeasPayload;
+        sources?: CitationSource[];
+      }>("/api/ai/resale-ideas", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -418,14 +484,51 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
           category: selectedCategory,
         }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Erro ao gerar ideias.");
-      setIdeasResult(json.ideas);
-      setIdeasSources(Array.isArray(json.sources) ? json.sources : []);
+      if (!res.ok) {
+        if (res.staticFallback) {
+          const cap = Math.max(200, budget);
+          setIdeasResult({
+            resumo: `Modo site estático (sem servidor de IA): sugestões locais de giro rápido para caixa de ${formatBRL(cap)} em ${city} (estimativas sem garantia).`,
+            ideias: [
+              {
+                produto: cap >= 1800 ? "iPhone 13 128GB usado bom estado" : "Apple Watch SE / AirPods Pro original",
+                categoria: "Celulares",
+                compraEstimadaMin: Math.round(cap * 0.65),
+                compraEstimadaMax: Math.round(cap * 0.88),
+                revendaEstimadaMin: Math.round(cap * 0.98),
+                revendaEstimadaMax: Math.round(cap * 1.15),
+                liquidezEstimada: "Alta",
+                ondeProcurar: ["OLX", "Facebook Marketplace"],
+                oqueChecar: "Saúde de bateria, IMEI/iCloud limpo e funcionamento completo.",
+                principalRisco: "Tela paralela ou conta vinculada.",
+              },
+              {
+                produto: cap >= 1800 ? "PlayStation 5 Slim ou Nintendo Switch OLED" : "Controle DualSense / Jogos mídia física em lote",
+                categoria: "Games",
+                compraEstimadaMin: Math.round(cap * 0.55),
+                compraEstimadaMax: Math.round(cap * 0.85),
+                revendaEstimadaMin: Math.round(cap * 0.95),
+                revendaEstimadaMax: Math.round(cap * 1.14),
+                liquidezEstimada: "Alta",
+                ondeProcurar: ["OLX", "Facebook Marketplace", "Mercado Livre"],
+                oqueChecar: "Leitor de disco, drift nos controles e lacres.",
+                principalRisco: "Console banido online ou defeito intermitente.",
+              },
+            ],
+            avisoHonestidade:
+              "Sugestões locais geradas no navegador em modo estático (sem API de servidor). Sempre confira preços reais antes de comprar.",
+          });
+          setIdeasSources([]);
+          return;
+        }
+        throw new Error(res.error || "Erro ao gerar ideias.");
+      }
+      setIdeasResult(res.data.ideas);
+      setIdeasSources(Array.isArray(res.data.sources) ? res.data.sources : []);
       onPushHistory({
         kind: "ia_ideias",
         title: `Ideias IA para ${formatBRL(budget)} em ${city}`,
-        subtitle: `${json.ideas?.ideias?.length || 0} oportunidades sugeridas (estimativas)`,
+        subtitle: `${res.data.ideas?.ideias?.length || 0} oportunidades sugeridas (estimativas)`,
       });
     } catch (err) {
       setIdeasError(err instanceof Error ? err.message : "Erro ao gerar ideias com IA.");
