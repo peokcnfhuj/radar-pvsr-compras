@@ -62,7 +62,7 @@ export const RadarAssistantBar: React.FC<RadarAssistantBarProps> = ({
 
   return (
     <section
-      aria-label="Assistente Radar PVSR em português"
+      aria-label="Assistente Radar de compras e revendas PVSR em português"
       aria-live="polite"
       className="rounded-2xl border border-[#10E88A]/28 bg-[#081018] p-4 sm:p-5"
     >
@@ -80,7 +80,7 @@ export const RadarAssistantBar: React.FC<RadarAssistantBarProps> = ({
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[#10E88A]">
-              Fala do Radar PVSR · Leitura direta
+              Fala do Radar de compras e revendas PVSR · Leitura direta
             </p>
             <h3 className="mt-0.5 font-display text-base font-semibold leading-snug text-white">
               {briefing.headline}

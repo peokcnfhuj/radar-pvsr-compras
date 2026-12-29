@@ -558,7 +558,7 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
             Análise real de texto/link · Busca com pesquisa web · Tabela FIPE ao vivo
           </p>
           <h3 className="mt-0.5 font-display text-xl font-semibold text-white">
-            Central de Inteligência Radar PVSR
+            Central de Inteligência — Radar de compras e revendas PVSR
           </h3>
         </div>
 
@@ -970,7 +970,7 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
 
               <p className="text-[11px] text-[#94A3B8]">
                 {freeResult.avisoHonestidade ||
-                  "Valores baseados em estimativas e pesquisa web pública. O Radar PVSR não garante lucro nem disponibilidade imediata."}
+                  "Valores baseados em estimativas e pesquisa web pública. O Radar de compras e revendas PVSR não garante lucro nem disponibilidade imediata."}
               </p>
             </div>
           )}

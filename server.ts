@@ -447,7 +447,7 @@ async function startServer() {
     try {
       const ai = getGeminiClient();
       const systemInstruction = [
-        "Você é o analista de compras e revendas do Radar PVSR no Brasil, falando em português do Brasil (pt-BR).",
+        "Você é o analista de compras e revendas do Radar de compras e revendas PVSR no Brasil, falando em português do Brasil (pt-BR).",
         "REGRA ABSOLUTA DE HONESTIDADE: Nunca invente anúncios específicos, vendedores, notas, disponibilidade real ou URLs falsas de anúncios.",
         "Use a busca web apenas para referências reais de mercado e deixe claro que toda faixa de compra/revenda e margem é uma ESTIMATIVA, sem garantia de lucro.",
         "Retorne EXCLUSIVAMENTE um objeto JSON válido (sem markdown fora do JSON) com as chaves:",
@@ -489,7 +489,7 @@ async function startServer() {
         result: parsed,
         sources,
         disclaimer:
-          "Referências baseadas em pesquisa web e estimativas de mercado. O Radar PVSR não garante lucro nem disponibilidade em marketplaces.",
+          "Referências baseadas em pesquisa web e estimativas de mercado. O Radar de compras e revendas PVSR não garante lucro nem disponibilidade em marketplaces.",
       });
     } catch (err) {
       const formatted = formatApiError(err);
@@ -523,7 +523,7 @@ async function startServer() {
       }
 
       const systemInstruction = [
-        "Você é o auditor antifraude e analista de revenda do Radar PVSR (pt-BR).",
+        "Você é o auditor antifraude e analista de revenda do Radar de compras e revendas PVSR (pt-BR).",
         "REGRA ABSOLUTA DE HONESTIDADE:",
         "- Nunca invente dados que não estejam no texto colado ou na página efetivamente lida.",
         "- Se o link pertencer a um marketplace protegido por login ou bloqueio (como Facebook Marketplace, OLX, Shopee, Mercado Livre) e não for possível ler o conteúdo, informe claramente em leituraUrlStatus = 'bloqueada_ou_indisponivel' e peça para o usuário colar o texto do anúncio.",
@@ -593,7 +593,7 @@ async function startServer() {
     try {
       const ai = getGeminiClient();
       const systemInstruction = [
-        "Você é consultor prático de compra e revenda local do Radar PVSR no Brasil (pt-BR).",
+        "Você é consultor prático de compra e revenda local do Radar de compras e revendas PVSR no Brasil (pt-BR).",
         "REGRA DE HONESTIDADE: Nunca prometa ou garanta lucro. Todas as faixas de compra, revenda e margem são ESTIMATIVAS dependentes de negociação, estado do item e demanda local.",
         "Nunca invente anúncios específicos existentes.",
         "Retorne EXCLUSIVAMENTE um JSON válido com:",
@@ -659,7 +659,7 @@ async function startServer() {
   }
 
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Radar PVSR rodando em http://localhost:${PORT}`);
+    console.log(`Radar de compras e revendas PVSR rodando em http://localhost:${PORT}`);
   });
 }
 

@@ -219,7 +219,7 @@ export const AssistedBuyModal: React.FC<AssistedBuyModalProps> = ({
         <div className="mt-4 flex items-start gap-2 rounded-xl border border-[#D4AF37]/30 bg-[#0D131D] p-3 text-xs text-[#CBD5E1]">
           <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#F3C969]" />
           <p>
-            <strong className="text-white">Segurança Radar PVSR:</strong> nós nunca compramos sozinhos, nunca pedimos sua senha dos marketplaces e nunca automatizamos pagamento. Você conclui a negociação diretamente no site oficial e, se fechar negócio, registra a compra no seu estoque abaixo.
+            <strong className="text-white">Segurança Radar de compras e revendas PVSR:</strong> nós nunca compramos sozinhos, nunca pedimos sua senha dos marketplaces e nunca automatizamos pagamento. Você conclui a negociação diretamente no site oficial e, se fechar negócio, registra a compra no seu estoque abaixo.
           </p>
         </div>
 

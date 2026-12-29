@@ -627,29 +627,29 @@ export default function App() {
     <div className="pvsr-space-bg min-h-screen overflow-x-clip text-[#E6EDF3]">
       {/* Top Bar: 3 clean zones (Brand — 4 single-line nav links — 1 primary CTA) */}
       <header className="sticky top-0 z-40 border-b border-[#D4AF37]/20 bg-[#05070B]/92 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-4 px-4 py-3 sm:gap-8 sm:px-6">
+        <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-3 px-4 py-3 sm:gap-6 sm:px-6">
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
               setActiveTab("analisar");
             }}
-            className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+            className="inline-flex min-w-0 items-center gap-2 font-display text-sm font-bold leading-tight tracking-tight text-white sm:text-base lg:text-lg"
           >
             <span
               aria-hidden="true"
-              className="flex h-7 w-7 items-center justify-center rounded-full border border-[#D4AF37]/70 bg-[#071914] text-[#10E88A] shadow-[0_0_12px_rgba(16,232,138,0.3)]"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#D4AF37]/70 bg-[#071914] text-[#10E88A] shadow-[0_0_12px_rgba(16,232,138,0.3)]"
             >
               <Radar className="h-4 w-4" />
             </span>
-            <span>
-              Radar <span className="text-[#F3C969]">PVSR</span>
+            <span className="leading-tight">
+              Radar de compras e revendas <span className="text-[#F3C969]">PVSR</span>
             </span>
           </a>
 
           <nav
-            aria-label="Navegação principal do Radar PVSR"
-            className="hidden items-center gap-6 md:flex"
+            aria-label="Navegação principal do Radar de compras e revendas PVSR"
+            className="hidden items-center gap-5 md:flex lg:gap-6"
           >
             {(
               [
@@ -741,18 +741,24 @@ export default function App() {
         {/* TAB 1: ANALISAR */}
         {activeTab === "analisar" && (
           <>
-            {/* Hero Title Row + Strict Real vs Example Mode Switcher */}
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-              <div>
+            {/* Hero Title Row + Visible Purpose Description + Strict Real vs Example Mode Switcher */}
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+              <div className="max-w-3xl">
                 <p className="text-xs font-medium text-[#D4AF37]">
                   Busca real nos marketplaces · Compra assistida no anúncio original · Zero dados inventados
                 </p>
                 <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-white [text-wrap:balance] sm:text-4xl">
-                  Radar PVSR — Compras e Revendas
+                  Radar de compras e revendas PVSR
                 </h1>
+                <p className="mt-2 text-sm leading-relaxed text-[#CBD5E1] sm:text-[15px]">
+                  Varre os marketplaces — Facebook Marketplace, Mercado Livre, Shopee, OLX e AliExpress — para achar produtos abaixo do preço comum, avisar quando o anúncio parece golpe, mostrar sinais de defeito, financiamento e parcelas, e estimar quanto dá para revender com lucro, já contando frete, taxas e reparos.{" "}
+                  <strong className="font-semibold text-[#10E88A]">
+                    Objetivo: você comprar bem, evitar prejuízo e revender ganhando.
+                  </strong>
+                </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:pt-1">
                 {/* Strict Data Feed Mode Switcher */}
                 <div
                   role="group"
@@ -1257,7 +1263,7 @@ export default function App() {
                   </p>
                   <p className="mx-auto mt-1.5 max-w-xl text-xs leading-relaxed text-[#A8B3C4]">
                     {feedMode === "real"
-                      ? "O Radar PVSR nunca inventa anúncios falsos no Fluxo Real. Aperte Radar para tentar leitura pública, abra a busca oficial nos marketplaces acima e cole aqui o link ou texto dos anúncios encontrados para comparar preços, detectar golpes e usar o botão Comprar."
+                      ? "O Radar de compras e revendas PVSR nunca inventa anúncios falsos no Fluxo Real. Aperte Radar para tentar leitura pública, abra a busca oficial nos marketplaces acima e cole aqui o link ou texto dos anúncios encontrados para comparar preços, detectar golpes e usar o botão Comprar."
                       : "Troque o filtro ou volte ao Fluxo Real para buscar anúncios verdadeiros."}
                   </p>
                   <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
@@ -1450,7 +1456,7 @@ export default function App() {
       <footer className="mt-10 border-t border-white/8 bg-[#05070B]">
         <div className="mx-auto flex max-w-[1320px] flex-col gap-2 px-4 py-6 text-xs text-[#64748B] sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <p>
-            <strong className="text-[#CBD5E1]">Radar PVSR — Compras e Revendas</strong> · Varredura assistida e gestão de revendas.
+            <strong className="text-[#CBD5E1]">Radar de compras e revendas PVSR</strong> · Varredura assistida e gestão de revendas.
           </p>
           <p>
             Nunca pedimos senhas nem automatizamos pagamentos. Estimativas não garantem lucro.

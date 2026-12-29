@@ -142,7 +142,7 @@ export const CategoryTurntable3D: React.FC<CategoryTurntable3DProps> = ({
 
   return (
     <section
-      aria-label="Disco 3D de categorias do Radar PVSR"
+      aria-label="Disco 3D de categorias do Radar de compras e revendas PVSR"
       className="relative flex h-full min-w-0 flex-col justify-between overflow-hidden rounded-2xl border border-[#D4AF37]/25 bg-[#080D15]/90 p-4 sm:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -151,7 +151,7 @@ export const CategoryTurntable3D: React.FC<CategoryTurntable3DProps> = ({
             Vitrine 3D de Categorias · Clique em um objeto para focar o radar
           </p>
           <h2 className="mt-0.5 font-display text-xl font-semibold tracking-tight text-white sm:text-2xl">
-            Disco Orbital Radar PVSR
+            Disco Orbital — Radar de compras e revendas PVSR
           </h2>
         </div>
 
