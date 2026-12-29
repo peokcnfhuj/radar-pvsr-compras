@@ -1,0 +1,6 @@
+{
+  "name": "Radar PVSR — Compras e Revendas",
+  "description": "Radar inteligente de compras e revendas para comparar preços entre marketplaces e cidades, detectar sinais de golpe ou defeito, calcular lucro líquido, consultar Tabela FIPE e gerenciar estoque.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
