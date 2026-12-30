@@ -482,3 +482,91 @@
     }
   }, 1200);
 })();
+
+
+// ===== 22:09: calculadora automatica de revenda (pega o menor valor sozinha) =====
+(() => {
+  const listings = document.getElementById("listingsContainer");
+  if (!listings) return;
+  const brl = (v) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
+  const parseBRL = (t) => { const m = String(t || "").match(/R\$\s*([\d.]+(?:,\d{2})?)/); return m ? Number(m[1].replace(/\./g, "").replace(",", ".")) : 0; };
+  const box = document.createElement("section");
+  box.style.cssText = "margin:12px;padding:12px;border:2px solid rgba(52,211,153,.55);border-radius:14px;background:rgba(10,24,18,.9);color:#e8eef7";
+  box.innerHTML = "<strong style='color:#34d399;font-size:16px'>Calculadora automatica de revenda</strong><div style='font-size:13px;margin:4px 0'>Ela pega sozinha o produto de menor valor com qualidade e ja faz a conta. Ajuste os campos que recalcula na hora.</div>";
+  const select = document.createElement("select");
+  select.style.cssText = "width:100%;box-sizing:border-box;margin:6px 0;padding:9px;border-radius:10px;background:#0b0f18;color:#fff;border:1px solid rgba(255,255,255,.25)";
+  const fields = {};
+  [["Preco de venda/revenda (R$)", "sell"], ["Frete (R$)", "frete"], ["Taxas (R$)", "taxas"], ["Reparos (R$)", "reparos"]].forEach(([label, key]) => {
+    const inp = document.createElement("input");
+    inp.type = "number"; inp.placeholder = label; inp.value = key === "sell" ? "" : "0";
+    inp.style.cssText = "width:100%;box-sizing:border-box;margin:4px 0;padding:9px;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:#0b0f18;color:#fff";
+    fields[key] = inp; box.appendChild(inp);
+  });
+  box.insertBefore(select, fields.sell);
+  const out = document.createElement("div");
+  out.style.cssText = "margin-top:8px;font-size:14px;line-height:1.65";
+  out.textContent = "Varra uma loja: a conta aparece aqui sozinha com o menor valor.";
+  box.appendChild(out);
+  listings.parentElement.insertBefore(box, listings);
+  let manual = false;
+  function data() {
+    const cards = Array.from(listings.querySelectorAll(".pvsr-ad-card"));
+    return cards.map((card) => ({
+      card,
+      title: ((card.querySelector("h3,h4,a") || {}).textContent || "Produto").trim().slice(0, 80),
+      price: parseBRL((card.querySelector(".pvsr-ad-price") || {}).textContent || ""),
+      factor: /Risco de golpe: ALTO/.test(card.textContent) ? 1.35 : /Risco de golpe: MEDIO/.test(card.textContent) ? 1.12 : 1
+    })).filter((d) => d.price > 0);
+  }
+  function refresh() {
+    const items = data();
+    if (!items.length) return;
+    const sorted = [...items].sort((a, b) => a.price * a.factor - b.price * b.factor);
+    const prices = items.map((d) => d.price).sort((a, b) => a - b);
+    const median = prices[Math.floor(prices.length / 2)];
+    const current = select.value;
+    select.innerHTML = "";
+    sorted.forEach((d, i) => {
+      const opt = document.createElement("option");
+      opt.value = String(items.indexOf(d));
+      opt.textContent = (i === 0 ? "Menor valor: " : "") + d.title + " - " + brl(d.price);
+      select.appendChild(opt);
+    });
+    if (manual && current && select.querySelector("option[value='" + current + "']")) select.value = current;
+    else select.value = String(items.indexOf(sorted[0]));
+    const chosen = items[Number(select.value)] || sorted[0];
+    if (!manual || !fields.sell.value) fields.sell.value = String(median);
+    const buy = chosen.price;
+    const sell = Number(fields.sell.value) || median;
+    const frete = Number(fields.frete.value) || 0;
+    const taxas = Number(fields.taxas.value) || 0;
+    const reparos = Number(fields.reparos.value) || 0;
+    const less = median - buy;
+    const lessPct = median ? Math.round((less / median) * 100) : 0;
+    const profit = sell - buy - frete - taxas - reparos;
+    const profitPct = buy ? Math.round((profit / buy) * 100) : 0;
+    out.innerHTML = "";
+    const lines = [
+      "Produto escolhido (menor valor com qualidade): " + chosen.title,
+      "Preco que voce compra: " + brl(buy),
+      "Preco que e vendido na mesma condicao parecida (mediana dos reais): " + brl(median),
+      "Quanto comprou a menos: " + brl(less) + " (" + lessPct + "% abaixo do vendido)",
+      "Preco sugerido de venda/revenda: " + brl(sell),
+      "Lucro de venda estimado: " + brl(profit) + " (" + profitPct + "% sobre a compra)"
+    ];
+    lines.forEach((line, i) => {
+      const div = document.createElement("div");
+      if (i >= 3) div.style.cssText = "font-weight:800;color:#34d399";
+      div.textContent = line;
+      out.appendChild(div);
+    });
+    const step = document.createElement("div");
+    step.style.cssText = "font-size:12px;color:#9fb3c8;margin-top:6px";
+    step.textContent = "Conta passo a passo (estimativa): revenda " + brl(sell) + " - compra " + brl(buy) + " - frete " + brl(frete) + " - taxas " + brl(taxas) + " - reparos " + brl(reparos) + " = lucro " + brl(profit) + ".";
+    out.appendChild(step);
+  }
+  select.addEventListener("change", () => { manual = true; fields.sell.value = ""; refresh(); });
+  Object.values(fields).forEach((inp) => inp.addEventListener("input", () => { manual = true; refresh(); }));
+  new MutationObserver(() => setTimeout(refresh, 120)).observe(listings, { childList: true });
+  setTimeout(refresh, 600);
+})();
