@@ -619,3 +619,39 @@
   new MutationObserver(() => setTimeout(apply, 150)).observe(listings, { childList: true });
   apply();
 })();
+
+
+// 22:15 linguagem simples na extensao
+(() => {
+  const input = document.getElementById("inputAiSearch");
+  if (!input) return;
+  const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const box = document.createElement("section");
+  box.style.cssText = "margin:12px;padding:12px;border:2px solid rgba(52,211,153,.55);border-radius:14px;background:rgba(8,24,18,.95);color:#e8eef7;display:none";
+  document.body.prepend(box);
+  input.addEventListener("input", () => {
+    const raw = input.value.trim();
+    if (raw.length < 3) { box.style.display = "none"; return; }
+    const t = norm(raw);
+    const isBoticario = /oboticario|boticario/.test(t);
+    let product = t.replace(/oboticario|boticario/g, " ").replace(/barato|pra|para|revender|sem|golpe/g, " ").replace(/\s+/g, " ").trim();
+    if (/base/.test(t) && /maquiagem|boticario/.test(t)) product = "base de maquiagem";
+    const cond = /recondicionad/.test(t) ? "Recondicionado" : /\busado\b|seminovo/.test(t) ? "Usado" : /\bnovo\b/.test(t) ? "Novo" : "";
+    box.style.display = "block";
+    box.innerHTML = "";
+    const title = document.createElement("div");
+    title.style.cssText = "font-weight:800;color:#34d399";
+    title.textContent = "IA entendeu: " + product + (isBoticario ? " da O Boticario" : "") + (cond ? " | condicao: " + cond : "");
+    const sub = document.createElement("div");
+    sub.style.cssText = "font-size:13px;margin-top:6px;line-height:1.55";
+    sub.textContent = "Voce escreveu: \"" + raw + "\". Procuro \"" + product + "\" nesta pagina e nos marketplaces, comparando so entre iguais. Se nao achar, pesquise no site original.";
+    box.append(title, sub);
+    if (isBoticario) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = "Pesquisar \"" + product + "\" no site da O Boticario";
+      b.style.cssText = "margin-top:10px;cursor:pointer;border:0;border-radius:999px;padding:9px 16px;background:#34d399;color:#06281b;font-weight:800";
+      b.addEventListener("click", () => { const url = "https://www.boticario.com.br/busca/?q=" + encodeURIComponent(product); try { chrome.tabs.create({ url }); } catch { window.open(url, "_blank"); } });
+      box.appendChild(b);
+    }
+  });
+})();
