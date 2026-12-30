@@ -655,3 +655,34 @@
     }
   });
 })();
+
+
+// 22:22 somente um marketplace na extensao
+(() => {
+  const input = document.getElementById("inputAiSearch");
+  const listings = document.getElementById("listingsContainer");
+  if (!input || !listings) return;
+  const markets = [
+    ["Facebook Marketplace", (q) => "https://www.facebook.com/marketplace/search/?query=" + encodeURIComponent(q)],
+    ["Mercado Livre", (q) => "https://lista.mercadolivre.com.br/" + encodeURIComponent(q).replace(/%20/g, "-")],
+    ["Shopee", (q) => "https://shopee.com.br/search?keyword=" + encodeURIComponent(q)],
+    ["OLX", (q) => "https://www.olx.com.br/brasil?q=" + encodeURIComponent(q)],
+    ["AliExpress", (q) => "https://pt.aliexpress.com/wholesale?SearchText=" + encodeURIComponent(q)]
+  ];
+  const bar = document.createElement("section");
+  bar.style.cssText = "margin:12px;padding:12px;border:2px solid rgba(96,165,250,.55);border-radius:14px;background:rgba(10,16,30,.95);color:#e8eef7";
+  bar.innerHTML = "<strong style='color:#93c5fd'>Procurar em somente um marketplace</strong><div style='font-size:13px;margin:6px 0'>Escreva o produto e toque num marketplace: abro a busca so nele, logado na sua conta, e leio os anuncios de la sem misturar outro lugar.</div>";
+  const row = document.createElement("div"); row.style.cssText = "display:flex;gap:6px;flex-wrap:wrap";
+  markets.forEach(([label, url]) => {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = label;
+    b.style.cssText = "cursor:pointer;border-radius:999px;padding:7px 14px;font-weight:800;border:1px solid rgba(147,197,253,.7);background:#141824;color:#bfdbfe";
+    b.addEventListener("click", () => {
+      const q = input.value.trim() || "iphone 13";
+      const target = url(q);
+      try { chrome.tabs.create({ url: target }); } catch { window.open(target, "_blank"); }
+    });
+    row.appendChild(b);
+  });
+  bar.appendChild(row);
+  listings.parentElement.insertBefore(bar, listings);
+})();
