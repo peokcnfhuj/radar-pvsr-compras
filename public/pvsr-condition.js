@@ -182,3 +182,68 @@
   new MutationObserver(() => setTimeout(apply, 400)).observe(document.body, { childList: true, subtree: true });
   apply();
 })();
+
+
+// 22:30 anti-piscar + alcance geografico
+(() => {
+  const style = document.createElement("style");
+  style.textContent = "article{animation:none!important;transition:none!important} img{transition:none!important}";
+  document.head.appendChild(style);
+  const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const ufs = {"AC":"acre","AL":"alagoas","AP":"amapa","AM":"amazonas","BA":"bahia","CE":"ceara","DF":"distrito federal","ES":"espirito santo","GO":"goias","MA":"maranhao","MT":"mato grosso","MS":"mato grosso do sul","MG":"minas gerais","PA":"para","PB":"paraiba","PR":"parana","PE":"pernambuco","PI":"piaui","RJ":"rio de janeiro","RN":"rio grande do norte","RS":"rio grande do sul","RO":"rondonia","RR":"roraima","SC":"santa catarina","SP":"sao paulo","SE":"sergipe","TO":"tocantins"};
+  let scope = "brasil"; let uf = "SP";
+  const bar = document.createElement("section");
+  bar.id = "pvsr-geo-bar";
+  bar.style.cssText = "margin:14px auto;max-width:1180px;padding:14px;border:2px solid rgba(52,211,153,.55);border-radius:16px;background:rgba(8,24,18,.95);color:#e8eef7;font-family:system-ui";
+  bar.innerHTML = "<strong style='color:#34d399;font-size:17px'>Alcance da procura</strong><div style='font-size:13px;margin:6px 0;line-height:1.5'>Escolha: um estado so, Brasil todo ou Internacional. Mostro de onde e cada anuncio; no internacional, pais/moeda so quando divulgado, sem inventar.</div>";
+  const row = document.createElement("div"); row.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;align-items:center";
+  const msg = document.createElement("div"); msg.style.cssText = "margin-top:10px;font-size:14px;line-height:1.6";
+  [["estado","Cidade/Estado (um estado so)"],["brasil","Brasil todo"],["internacional","Internacional"]].forEach(([value,label]) => {
+    const b = document.createElement("button"); b.type="button"; b.textContent=label; b.dataset.scope=value;
+    b.style.cssText="cursor:pointer;border-radius:999px;padding:8px 16px;font-weight:800;border:1px solid rgba(52,211,153,.7);background:#141824;color:#a7f3d0";
+    b.addEventListener("click", () => { scope=value; apply(); });
+    row.appendChild(b);
+  });
+  const select = document.createElement("select");
+  select.style.cssText="padding:8px;border-radius:10px;background:#0b0f18;color:#fff";
+  Object.keys(ufs).forEach((code) => { const o=document.createElement("option"); o.value=code; o.textContent=code+" - "+ufs[code]; if(code==="SP")o.selected=true; select.appendChild(o); });
+  select.addEventListener("change", () => { uf=select.value; scope="estado"; apply(); });
+  row.appendChild(select);
+  bar.append(row,msg);
+  let lastSig="";
+  function apply(){
+    if(!document.getElementById("pvsr-geo-bar")) document.body.prepend(bar);
+    row.querySelectorAll("button").forEach((b)=>{b.style.background=b.dataset.scope===scope?"#34d399":"#141824";b.style.color=b.dataset.scope===scope?"#06281b":"#a7f3d0";});
+    const list=document.querySelector("[aria-label='Lista de anuncios analisados']")||document.body;
+    const cards=Array.from(list.querySelectorAll("article")).filter((a)=>/R\$|US\$|\$/.test(a.textContent)&&/Comprar|Comparar/.test(a.textContent));
+    const sig=scope+uf+cards.length+cards.map((c)=>c.textContent.slice(0,40)).join("|");
+    if(sig===lastSig) return; lastSig=sig;
+    let shown=0;
+    cards.forEach((card)=>{
+      const t=norm(card.textContent);
+      let match=true;
+      if(scope==="estado") match=t.includes(" "+uf.toLowerCase())||t.includes("/"+uf.toLowerCase())||t.includes(ufs[uf]);
+      if(scope==="internacional") match=/aliexpress|us\$|dolar|china|importado|internacional/.test(t);
+      if(match)shown+=1;
+      card.style.display=match?"":"none";
+    });
+    const q=(Array.from(document.querySelectorAll("input")).filter((i)=>i.value&&/[a-zA-Z]/.test(i.value)).sort((a,b)=>a.value.length-b.value.length)[0]||{}).value||"iphone 13";
+    msg.innerHTML="";
+    const p=document.createElement("div");
+    if(scope==="brasil")p.textContent="Brasil todo: "+shown+" anuncio(s) exibido(s), cada um com cidade/estado quando divulgado.";
+    else if(scope==="estado")p.textContent=shown?("Somente "+uf+" ("+ufs[uf]+"): "+shown+" anuncio(s) desse estado exibido(s), sem misturar outro estado."):("Somente "+uf+": nenhum anuncio desse estado foi lido direto aqui. Nao misturei outro estado; abra a busca real na OLX filtrada por "+uf+".");
+    else p.textContent=shown?("Internacional: "+shown+" anuncio(s) de fora exibido(s), pais/moeda so quando divulgado."):"Internacional: nenhum anuncio de fora lido direto aqui. Abra a busca real no AliExpress; preco/moeda so o que ele divulgar.";
+    msg.appendChild(p);
+    if(scope!=="brasil"&&!shown){
+      const a=document.createElement("a");
+      a.href=scope==="estado"?"https://www.olx.com.br/estado-"+ufs[uf].replace(/ /g,"-")+"?q="+encodeURIComponent(q):"https://pt.aliexpress.com/wholesale?SearchText="+encodeURIComponent(q);
+      a.target="_blank";a.rel="noreferrer";
+      a.textContent=scope==="estado"?"Abrir busca de \""+q+"\" somente em "+uf+" na OLX":"Abrir busca internacional de \""+q+"\" no AliExpress";
+      a.style.cssText="display:inline-block;margin-top:10px;padding:9px 18px;border-radius:999px;background:#34d399;color:#06281b;font-weight:800;text-decoration:none";
+      msg.appendChild(a);
+    }
+  }
+  let timer=null;
+  new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(apply,600);}).observe(document.body,{childList:true,subtree:true});
+  apply();
+})();
