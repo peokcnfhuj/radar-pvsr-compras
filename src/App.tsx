@@ -30,6 +30,7 @@ import type {
   MonitorAlertRule,
   ProductReferenceInfo,
   RadarListing,
+  RetailerSourceStatus,
   ScanSummaryInfo,
 } from "./types/radar";
 import {
@@ -131,6 +132,7 @@ export default function App() {
     loadRealListings(),
   );
   const [scanStatuses, setScanStatuses] = useState<MarketplaceScanStatus[]>([]);
+  const [retailerStatuses, setRetailerStatuses] = useState<RetailerSourceStatus[]>([]);
   const [scanSummary, setScanSummary] = useState<ScanSummaryInfo | null>(null);
   const [referenceInfo, setReferenceInfo] = useState<ProductReferenceInfo | null>(null);
   const [scanProgress, setScanProgress] = useState<RadarScanBannerProgress | null>(null);
@@ -353,14 +355,14 @@ export default function App() {
     [query, selectedCategory, city, budget],
   );
 
-  // Effective per-marketplace statuses (never invent results, include Lojas BR when returned)
+  // Effective per-marketplace statuses (never invent results, put Lojas BR first when active)
   const displayedMarketplaceStatuses: MarketplaceScanStatus[] = useMemo(() => {
-    const orderedSources: MarketplaceId[] = [...selectedMarketplaces];
-    if (
-      !orderedSources.includes("Lojas BR") &&
-      scanStatuses.some((s) => s.marketplace === "Lojas BR")
-    ) {
+    const orderedSources: MarketplaceId[] = [];
+    if (scanStatuses.some((s) => s.marketplace === "Lojas BR")) {
       orderedSources.push("Lojas BR");
+    }
+    for (const mp of selectedMarketplaces) {
+      if (!orderedSources.includes(mp)) orderedSources.push(mp);
     }
 
     return orderedSources.map((mp) => {
@@ -557,9 +559,9 @@ export default function App() {
       });
 
       const stageLabels = [
-        "Varrendo página 1 de 5 nos marketplaces e lojas brasileiras...",
-        "Varrendo páginas 2 e 3 em paralelo · filtrando acessórios e duplicados...",
-        "Varrendo páginas 4 e 5 · conferindo fotos, preços reais e frete...",
+        "Varrendo página 1 de 5: Buscapé, Zoom, KaBuM!, Americanas e Fast Shop...",
+        "Varrendo páginas 2 e 3 em paralelo · Amazon BR, Magalu, Casas Bahia, Ponto e Carrefour...",
+        "Varrendo páginas 4 e 5 · checando AliExpress, ML, OLX, Shopee e removendo duplicados...",
         "Consultando Tabela FIPE / preço de referência novo ao vivo...",
         "Organizando menor preço no topo e calculando Melhor condição para você...",
       ];
@@ -620,6 +622,7 @@ export default function App() {
 
       setLiveFetchedListings(scanResult.listings);
       setScanStatuses(scanResult.statuses);
+      setRetailerStatuses(scanResult.retailerStatuses || []);
       setScanSummary(scanResult.summary);
       setReferenceInfo(scanResult.referenceInfo);
 
@@ -1679,7 +1682,7 @@ export default function App() {
                           {status.marketplace === "Facebook Marketplace"
                             ? "Facebook"
                             : status.marketplace === "Lojas BR"
-                              ? "Lojas BR (Buscapé)"
+                              ? "Lojas BR (Geral)"
                               : status.marketplace}
                         </span>
                         {status.state === "live_ok" ? (
@@ -1731,6 +1734,54 @@ export default function App() {
                   </div>
                 ))}
               </div>
+
+              {retailerStatuses.length > 0 && (
+                <div
+                  data-testid="br-retailer-sources"
+                  className="mt-4 rounded-xl border border-white/10 bg-[#080D16] p-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="font-semibold uppercase tracking-wider text-[#F3C969]">
+                      Fontes públicas brasileiras consultadas (fallback automático)
+                    </span>
+                    <span className="text-[#94A3B8]">
+                      {retailerStatuses.filter((r) => r.state === "live_ok").length} de{" "}
+                      {retailerStatuses.length} responderam ao vivo com ofertas
+                    </span>
+                  </div>
+                  <div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                    {retailerStatuses.map((src) => (
+                      <a
+                        key={src.sourceName}
+                        href={src.searchUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-[11px] transition-colors ${
+                          src.state === "live_ok"
+                            ? "border-[#10E88A]/35 bg-[#10E88A]/10 text-white hover:bg-[#10E88A]/16"
+                            : "border-white/10 bg-[#0D1522] text-[#A8B3C4] hover:border-white/25"
+                        }`}
+                        title={src.errorDetail || src.message}
+                      >
+                        <span className="truncate font-semibold">{src.sourceName}</span>
+                        {src.state === "live_ok" ? (
+                          <span className="shrink-0 font-mono text-[10px] font-bold text-[#10E88A]">
+                            {src.foundCount} real(is)
+                          </span>
+                        ) : (
+                          <span className="shrink-0 font-mono text-[10px] text-amber-300">
+                            {src.httpStatus === 200 && src.rawScannedCount > 0
+                              ? "0 (só acess.)"
+                              : src.httpStatus
+                                ? `HTTP ${src.httpStatus}`
+                                : "0 / bloq."}
+                          </span>
+                        )}
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
             </section>
 
             {/* QUICK REAL AD IMPORTER (Only shown in Real Mode, keeping Real & Example strictly separated) */}

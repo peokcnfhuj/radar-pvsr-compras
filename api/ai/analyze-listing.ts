@@ -1,4 +1,4 @@
-import { AiServerError, runAiAnalyzeListing } from "../../lib/aiServerEngine";
+import { AiServerError, runAiAnalyzeListing } from "../../lib/aiServerEngine.js";
 
 interface VercelReq {
   method?: string;

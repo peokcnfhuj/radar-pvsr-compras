@@ -1,8 +1,8 @@
-import { lookupProductReferencePrice } from "../../lib/referencePriceEngine";
+import { lookupProductReferencePrice } from "../../lib/referencePriceEngine.js";
 
 interface VercelReq {
   method?: string;
-  body?: Record<string, unknown>;
+  body?: Record<string, unknown> | string;
   query?: Record<string, string | string[] | undefined>;
 }
 
@@ -10,6 +10,18 @@ interface VercelRes {
   status: (code: number) => VercelRes;
   json: (payload: unknown) => void;
   setHeader: (name: string, value: string) => void;
+}
+
+function parseBody(raw: VercelReq["body"]): Record<string, unknown> {
+  if (!raw) return {};
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  }
+  return raw;
 }
 
 export default async function handler(req: VercelReq, res: VercelRes) {
@@ -20,14 +32,15 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     return;
   }
 
+  const body = parseBody(req.body);
   const rawQuery =
     req.method === "GET"
       ? String(Array.isArray(req.query?.query) ? req.query?.query[0] : req.query?.query || "")
-      : String(req.body?.query || "");
+      : String(body.query || "");
   const rawCategory =
     req.method === "GET"
       ? String(Array.isArray(req.query?.category) ? req.query?.category[0] : req.query?.category || "")
-      : String(req.body?.category || "");
+      : String(body.category || "");
 
   const query = rawQuery.trim().slice(0, 140);
   if (!query) {

@@ -1,9 +1,14 @@
 {
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/**/*.ts": {
+      "maxDuration": 30
+    }
+  },
   "rewrites": [
     {
-      "source": "/((?!assets/|src/|api/).*)",
+      "source": "/((?!api/|assets/|downloads/|src/|favicon\\.ico).*)",
       "destination": "/index.html"
     }
   ]

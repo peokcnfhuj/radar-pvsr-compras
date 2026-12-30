@@ -9,11 +9,11 @@ import {
   runAiFreeSearch,
   runAiListingQa,
   runAiResaleIdeas,
-} from "./lib/aiServerEngine";
-import { readPublicAdMetadata } from "./lib/publicAdReader";
-import { runRealMultiSourceScan } from "./lib/realMarketScanner";
-import { lookupProductReferencePrice } from "./lib/referencePriceEngine";
-import imageProxyHandler from "./api/radar/image-proxy";
+} from "./lib/aiServerEngine.ts";
+import { readPublicAdMetadata } from "./lib/publicAdReader.ts";
+import { runRealMultiSourceScan } from "./lib/realMarketScanner.ts";
+import { lookupProductReferencePrice } from "./lib/referencePriceEngine.ts";
+import { handleImageProxy } from "./lib/imageProxy.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -151,7 +151,7 @@ async function startServer() {
 
   // Allowlisted MIME-fixing image proxy (fixes Buscapé CDN serving JPEG bytes as image/webp)
   app.get("/api/radar/image-proxy", async (req, res) => {
-    await imageProxyHandler(
+    await handleImageProxy(
       {
         method: req.method,
         query: req.query as Record<string, string | string[] | undefined>,

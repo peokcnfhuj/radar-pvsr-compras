@@ -1,4 +1,4 @@
-import { readPublicAdMetadata } from "../../lib/publicAdReader";
+import { readPublicAdMetadata } from "../../lib/publicAdReader.js";
 
 interface VercelReq {
   method?: string;

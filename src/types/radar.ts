@@ -47,6 +47,18 @@ export interface MarketplaceScanStatus {
   message: string;
 }
 
+export interface RetailerSourceStatus {
+  sourceName: string;
+  state: "live_ok" | "blocked_open_direct";
+  foundCount: number;
+  rawScannedCount: number;
+  pagesScanned: number;
+  httpStatus?: number;
+  errorDetail?: string;
+  searchUrl: string;
+  message: string;
+}
+
 export interface ProductReferenceInfo {
   kind: "fipe" | "retail_new" | "unconfirmed";
   referencePrice: number | null;

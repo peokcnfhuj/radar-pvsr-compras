@@ -1,4 +1,4 @@
-import { AiServerError, runAiFreeSearch } from "../../lib/aiServerEngine";
+import { AiServerError, runAiFreeSearch } from "../../lib/aiServerEngine.js";
 
 interface VercelReq {
   method?: string;

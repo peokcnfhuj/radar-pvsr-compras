@@ -2,9 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   deduplicateScannedListings,
+  extractJsonLdProducts,
   isRelevantToQuery,
+  parseAmazonBrSearchHtml,
   parseBrlPriceString,
   parseBuscapeSearchHtml,
+  parseKabumNextDataHtml,
+  parseVtexIntelligentSearchProducts,
+  sanitizeExternalHttpUrl,
 } from "./realMarketScanner";
 
 test("isRelevantToQuery rejects cheap phone cases & PS5 games when searching for devices", () => {
@@ -17,7 +22,32 @@ test("isRelevantToQuery rejects cheap phone cases & PS5 games when searching for
     false,
   );
   assert.equal(
+    isRelevantToQuery("Controle Sem Fio DualSense Branco PS5", "playstation 5"),
+    false,
+  );
+  assert.equal(
+    isRelevantToQuery(
+      "Playstation Portal Para Console Ps5 Reprodutor Remoto Tela 8",
+      "playstation 5",
+    ),
+    false,
+  );
+  assert.equal(
+    isRelevantToQuery(
+      "Grand Theft Auto VI - PlayStation 5 - [Código Digital]",
+      "playstation 5",
+    ),
+    false,
+  );
+  assert.equal(
     isRelevantToQuery("Console PlayStation 5 Slim Edição Digital 1TB", "playstation 5"),
+    true,
+  );
+  assert.equal(
+    isRelevantToQuery(
+      "Console Sony PlayStation 5, SSD 825GB, Controle Sem Fio DualSense + 2 Jogos Digitais, Edição Digital",
+      "playstation 5",
+    ),
     true,
   );
   // If user explicitly searches for a case, allow it
@@ -111,3 +141,102 @@ test("parseBuscapeSearchHtml extracts real product cards from Buscapé search HT
     "https://www.buscape.com.br/celular/smartphone-apple-iphone-13-128gb-usado",
   );
 });
+
+test("parseKabumNextDataHtml extracts KaBuM catalogServer products with PIX price and installments", () => {
+  const payload = {
+    props: {
+      pageProps: {
+        data: {
+          catalogServer: {
+            meta: { totalPagesCount: 2 },
+            data: [
+              {
+                code: 989702,
+                name: "Console Sony PlayStation 5 SSD 825GB",
+                friendlyName: "console-sony-playstation-5",
+                sellerName: "KaBuM!",
+                price: 4599,
+                priceWithDiscount: 4199,
+                maxInstallment: "10x de R$ 459,90",
+                available: true,
+                image: "https://images.kabum.com.br/produtos/fotos/989702/ps5.jpg",
+              },
+            ],
+          },
+        },
+      },
+    },
+  };
+  const html = `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify(payload)}</script>`;
+  const res = parseKabumNextDataHtml(html);
+  assert.equal(res.totalPages, 2);
+  assert.equal(res.products.length, 1);
+  assert.equal(res.products[0].priceWithDiscount, 4199);
+});
+
+test("parseVtexIntelligentSearchProducts extracts Americanas/Fast Shop items with installments", () => {
+  const out = parseVtexIntelligentSearchProducts(
+    {
+      products: [
+        {
+          productName: "Console PlayStation 5 Edição Digital 825GB",
+          linkText: "ps5-digital-825gb",
+          items: [
+            {
+              images: [{ imageUrl: "https://americanas.vtexassets.com/ps5.jpg" }],
+              sellers: [
+                {
+                  sellerName: "Magazine Luiza",
+                  commertialOffer: {
+                    Price: 4599,
+                    spotPrice: 4299,
+                    Installments: [
+                      { NumberOfInstallments: 10, Value: 459.9, InterestRate: 0 },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    "Americanas",
+    "https://www.americanas.com.br",
+  );
+  assert.equal(out.length, 1);
+  assert.equal(out[0].price, 4299);
+  assert.equal(out[0].merchant, "Americanas (Magazine Luiza)");
+  assert.equal(out[0].installmentsText, "10x R$ 460 sem juros");
+  assert.equal(out[0].originalUrl, "https://www.americanas.com.br/ps5-digital-825gb/p");
+});
+
+test("parseAmazonBrSearchHtml and extractJsonLdProducts extract real products and reject unsafe URLs", () => {
+  assert.equal(sanitizeExternalHttpUrl("javascript:alert(1)"), undefined);
+  assert.equal(sanitizeExternalHttpUrl("data:text/html,hi"), undefined);
+  assert.equal(
+    sanitizeExternalHttpUrl("http://images.kabum.com.br/a.jpg"),
+    "https://images.kabum.com.br/a.jpg",
+  );
+
+  const amzHtml = `
+    <div data-component-type="s-search-result" data-asin="B0CK234567">
+      <img class="s-image" src="https://m.media-amazon.com/images/I/ps5.jpg" />
+      <h2><span>Console PlayStation 5 Slim 1TB</span></h2>
+      <span class="a-price-whole">3.699</span>
+      <a href="/Console-PlayStation-5/dp/B0CK234567">Ver</a>
+      <span>Frete GRÁTIS</span>
+    </div>
+  `;
+  const amz = parseAmazonBrSearchHtml(amzHtml);
+  assert.equal(amz.length, 1);
+  assert.equal(amz[0].price, 3699);
+  assert.equal(amz[0].freeShipping, true);
+
+  const ldHtml = `<script type="application/ld+json">{"@type":"Product","name":"Apple iPhone 13 128GB","image":"https://example.com/13.jpg","offers":{"price":3499,"url":"/iphone-13"}}</script>`;
+  const ld = extractJsonLdProducts(ldHtml, "https://www.magazineluiza.com.br", "Magazine Luiza");
+  assert.equal(ld.length, 1);
+  assert.equal(ld[0].price, 3499);
+  assert.equal(ld[0].originalUrl, "https://www.magazineluiza.com.br/iphone-13");
+});
+

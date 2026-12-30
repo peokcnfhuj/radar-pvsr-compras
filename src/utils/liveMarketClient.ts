@@ -5,6 +5,7 @@ import type {
   MarketplaceScanStatus,
   ProductReferenceInfo,
   RadarListing,
+  RetailerSourceStatus,
   ScanSummaryInfo,
 } from "../types/radar";
 import { buildMarketplaceSearchUrls, upgradeMercadoLivrePhotoUrl } from "./radarEngine";
@@ -19,10 +20,11 @@ export async function fetchApiJsonSafe<T>(
     const res = await fetch(url, init);
     const contentType = res.headers.get("content-type") || "";
     if (!contentType.includes("application/json")) {
+      const snippet = (await res.text()).slice(0, 140).replace(/\s+/g, " ").trim();
       return {
         ok: false,
-        staticFallback: true,
-        error: "Servidor de API indisponível neste ambiente estático.",
+        staticFallback: res.status === 404,
+        error: `HTTP ${res.status} na rota ${url}${snippet ? ` (${snippet})` : ""}`,
       };
     }
     const json = await res.json();
@@ -41,7 +43,7 @@ export async function fetchApiJsonSafe<T>(
     return {
       ok: false,
       staticFallback: true,
-      error: "Sem resposta do servidor de API (modo navegador estático).",
+      error: err instanceof Error ? err.message : "Sem resposta do servidor de API.",
     };
   }
 }
@@ -170,7 +172,7 @@ export async function fetchReferencePriceLive(params: {
       hour: "2-digit",
       minute: "2-digit",
     }).format(new Date(nowIso)),
-    note: "Não foi possível consultar o preço de referência externo agora — usando apenas a mediana dos anúncios reais.",
+    note: `Não foi possível consultar o preço de referência externo agora (${res.error}) — usando apenas a mediana dos anúncios reais.`,
   };
 }
 
@@ -185,13 +187,16 @@ export async function runLiveRadarScan(params: {
 }): Promise<{
   listings: RadarListing[];
   statuses: MarketplaceScanStatus[];
+  retailerStatuses: RetailerSourceStatus[];
   summary: ScanSummaryInfo;
   referenceInfo: ProductReferenceInfo;
   backendAvailable: boolean;
+  backendError?: string;
 }> {
   const searchUrls = buildMarketplaceSearchUrls(params.query, params.city, params.maxPrice);
 
   let backendAvailable = false;
+  let backendError: string | undefined;
   let serverListings: RadarListing[] = [];
   let serverStatuses: Array<{
     marketplace: MarketplaceId;
@@ -203,6 +208,7 @@ export async function runLiveRadarScan(params: {
     errorDetail?: string;
     message: string;
   }> = [];
+  let retailerStatuses: RetailerSourceStatus[] = [];
   let serverSummary: ScanSummaryInfo | null = null;
 
   // Run multi-source server scan AND live FIPE/retail reference lookup in parallel!
@@ -210,6 +216,7 @@ export async function runLiveRadarScan(params: {
     fetchApiJsonSafe<{
       listings: Array<Omit<RadarListing, "category">>;
       statuses: typeof serverStatuses;
+      retailerStatuses?: RetailerSourceStatus[];
       summary: ScanSummaryInfo;
     }>("/api/radar/scan", {
       method: "POST",
@@ -220,7 +227,7 @@ export async function runLiveRadarScan(params: {
         maxPrice: params.maxPrice,
         marketplaces: params.marketplaces,
         category: params.category,
-        maxPagesPerSource: params.maxPagesPerSource || 5,
+        maxPagesPerSource: params.maxPagesPerSource || 4,
       }),
       signal: params.signal,
     }),
@@ -247,7 +254,10 @@ export async function runLiveRadarScan(params: {
           : l.fipeReference,
     }));
     serverStatuses = serverRes.data.statuses || [];
+    retailerStatuses = serverRes.data.retailerStatuses || [];
     serverSummary = serverRes.data.summary || null;
+  } else {
+    backendError = serverRes.error;
   }
 
   // Only try direct browser ML API in pure static mode (no server), preventing redundant 403 console noise
@@ -274,13 +284,13 @@ export async function runLiveRadarScan(params: {
     mergedListings.push(item);
   }
 
-  // Build ordered status list covering all selected marketplaces + Lojas BR
-  const statusMarketplaces: MarketplaceId[] = [...params.marketplaces];
-  if (
-    !statusMarketplaces.includes("Lojas BR") &&
-    serverStatuses.some((s) => s.marketplace === "Lojas BR")
-  ) {
+  // Build ordered status list: put Lojas BR first when it has real live results, then selected marketplaces
+  const statusMarketplaces: MarketplaceId[] = [];
+  if (serverStatuses.some((s) => s.marketplace === "Lojas BR")) {
     statusMarketplaces.push("Lojas BR");
+  }
+  for (const mp of params.marketplaces) {
+    if (!statusMarketplaces.includes(mp)) statusMarketplaces.push(mp);
   }
 
   const statuses: MarketplaceScanStatus[] = statusMarketplaces.map((mp) => {
@@ -332,10 +342,13 @@ export async function runLiveRadarScan(params: {
       foundCount: 0,
       rawScannedCount: 0,
       pagesScanned: 1,
-      errorDetail: "Leitura automática bloqueada nesta fonte.",
+      errorDetail: backendError
+        ? `Falha no servidor de varredura: ${backendError}`
+        : "Leitura automática bloqueada nesta fonte.",
       searchUrl: searchUrls[mp],
-      message:
-        "Fonte bloqueou leitura automática — abra a busca oficial em nova aba ou use a Extensão Chrome.",
+      message: backendError
+        ? `Erro real do servidor (${backendError}) — abra a busca oficial em nova aba.`
+        : "Fonte bloqueou leitura automática — abra a busca oficial em nova aba ou use a Extensão Chrome.",
     };
   });
 
@@ -366,9 +379,11 @@ export async function runLiveRadarScan(params: {
   return {
     listings: mergedListings,
     statuses,
+    retailerStatuses,
     summary,
     referenceInfo,
     backendAvailable,
+    backendError,
   };
 }
 

@@ -9,11 +9,128 @@
  * - Always returns source name + consultation timestamp (ISO + pt-BR formatted date).
  */
 
-import {
-  isRelevantToQuery,
-  normalizeText,
-  parseBuscapeSearchHtml,
-} from "./realMarketScanner";
+function normalizeText(str: string): string {
+  return str
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function decodeHtml(input: string): string {
+  return input
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCharCode(code) : "";
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCharCode(code) : "";
+    })
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function parseBrl(raw: string): number {
+  const cleaned = raw.replace(/[^\d.,]/g, "").trim();
+  if (!cleaned) return 0;
+  if (cleaned.includes(",")) {
+    const val = Number(cleaned.replace(/\./g, "").replace(",", "."));
+    return Number.isFinite(val) ? Math.round(val) : 0;
+  }
+  const parts = cleaned.split(".");
+  if (parts.length > 1 && parts[parts.length - 1].length === 3) {
+    const val = Number(cleaned.replace(/\./g, ""));
+    return Number.isFinite(val) ? Math.round(val) : 0;
+  }
+  const val = Number(cleaned);
+  return Number.isFinite(val) ? Math.round(val) : 0;
+}
+
+const REF_ACCESSORY_WORDS = [
+  "capa ",
+  "capinha",
+  "pelicula",
+  "case ",
+  "cabo ",
+  "carregador",
+  "suporte ",
+  "adesivo",
+  "controle sem fio",
+  "dualsense",
+  "headset",
+  "para iphone",
+  "para ps5",
+  "para playstation",
+  "jogo ",
+  "midia fisica",
+  "trocafone",
+  "usado",
+  "seminovo",
+  "recondicionado",
+  "reembalado",
+  "vitrine",
+  "openbox",
+  "playstation portal",
+  "reprodutor remoto",
+];
+
+function isNewMainProductMatch(title: string, query: string): boolean {
+  const nt = ` ${normalizeText(title)} `;
+  const nq = normalizeText(query).trim();
+  const isConsoleBundle =
+    (nt.includes("console ") || nt.includes("playstation 5")) &&
+    (nt.includes("825gb") || nt.includes("1tb") || nt.includes("2tb") || nt.includes("slim") || nt.includes("pro") || nt.includes("edicao digital"));
+
+  for (const kw of REF_ACCESSORY_WORDS) {
+    if (
+      isConsoleBundle &&
+      (kw === "controle sem fio" || kw === "dualsense" || kw === "midia fisica" || kw === "jogo ")
+    ) {
+      continue;
+    }
+    if (nt.includes(kw)) return false;
+  }
+
+  if (nq.includes("playstation 5") || /\bps5\b/.test(nq)) {
+    return (nt.includes("playstation 5") || /\bps5\b/.test(nt)) && (nt.includes("console") || nt.includes("825gb") || nt.includes("1tb") || nt.includes("slim") || nt.includes("digital") || nt.includes("pro") || nt.includes("sony"));
+  }
+
+  const tokens = nq.split(/[^a-z0-9]+/).filter((t) => t.length > 0 && !["de", "da", "do", "com", "sem", "para", "pra", "barato"].includes(t));
+  if (tokens.length === 0) return true;
+  let matched = 0;
+  for (const tok of tokens) {
+    if (/^\d+$/.test(tok)) {
+      if (new RegExp(`(^|[^0-9])${tok}([^0-9]|$)`).test(nt)) matched += 1;
+    } else if (nt.includes(tok)) {
+      matched += 1;
+    }
+  }
+  return tokens.length <= 2 ? matched === tokens.length : matched / tokens.length >= 0.65;
+}
+
+function parseMosaicoCardsForRef(html: string): Array<{ title: string; price: number; merchant?: string }> {
+  const blocks = html.split('data-testid="product-card"').slice(1);
+  const out: Array<{ title: string; price: number; merchant?: string }> = [];
+  for (const b of blocks) {
+    const chunk = b.slice(0, 4600);
+    const nameRaw = chunk.match(/data-testid="product-card::name"[^>]*>([\s\S]*?)<\/h\d>/)?.[1];
+    const priceRaw = chunk.match(/data-testid="product-card::price"[^>]*>[\s\S]*?R\$\s*([\d.,]+)/)?.[1];
+    const merchantRaw = chunk.match(/BestOfferMerchant[^>]*>[\s\S]*?<span>([^<]+)<\/span>/)?.[1];
+    const title = nameRaw ? decodeHtml(nameRaw.replace(/<[^>]+>/g, "")) : "";
+    const price = priceRaw ? parseBrl(priceRaw) : 0;
+    if (!title || price <= 0) continue;
+    out.push({
+      title,
+      price,
+      merchant: merchantRaw ? decodeHtml(merchantRaw).replace(/^Via\s+/i, "").trim() : undefined,
+    });
+  }
+  return out;
+}
 
 export interface ProductReferenceResult {
   kind: "fipe" | "retail_new" | "unconfirmed";
@@ -281,53 +398,113 @@ async function lookupLiveFipeReference(query: string): Promise<ProductReferenceR
   }
 }
 
+async function fetchMosaicoRefOffers(
+  url: string,
+  sourceLabel: string,
+): Promise<Array<{ title: string; price: number; merchant: string }>> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const res = await fetch(url, {
+      signal: ctrl.signal,
+      headers: {
+        "User-Agent": BROWSER_UA,
+        "Accept-Language": "pt-BR,pt;q=0.9",
+      },
+    });
+    if (!res.ok) return [];
+    const html = await res.text();
+    return parseMosaicoCardsForRef(html).map((c) => ({
+      title: c.title,
+      price: c.price,
+      merchant: c.merchant || sourceLabel,
+    }));
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function fetchKabumRefOffers(
+  query: string,
+): Promise<Array<{ title: string; price: number; merchant: string }>> {
+  const slug = normalizeText(query)
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const res = await fetch(`https://www.kabum.com.br/busca/${encodeURIComponent(slug || "oferta")}`, {
+      signal: ctrl.signal,
+      headers: { "User-Agent": BROWSER_UA, "Accept-Language": "pt-BR,pt;q=0.9" },
+    });
+    if (!res.ok) return [];
+    const html = await res.text();
+    const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+    if (!m?.[1]) return [];
+    const parsed = JSON.parse(m[1]) as {
+      props?: {
+        pageProps?: {
+          data?: {
+            catalogServer?: {
+              data?: Array<{
+                name?: string;
+                price?: number;
+                priceWithDiscount?: number;
+                available?: boolean;
+                flags?: { isOpenbox?: boolean };
+              }>;
+            };
+          };
+        };
+      };
+    };
+    const items = parsed?.props?.pageProps?.data?.catalogServer?.data || [];
+    const out: Array<{ title: string; price: number; merchant: string }> = [];
+    for (const item of items) {
+      if (item.available === false || item.flags?.isOpenbox) continue;
+      const price = Math.round(item.priceWithDiscount || item.price || 0);
+      if (!item.name || price <= 0) continue;
+      out.push({ title: decodeHtml(item.name), price, merchant: "KaBuM!" });
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 async function lookupLiveRetailNewReference(query: string): Promise<ProductReferenceResult> {
   const nowIso = new Date().toISOString();
   const dateLabel = formatPtBrDateTime(nowIso);
 
   try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 6500);
-    const res = await fetch(
-      `https://www.buscape.com.br/search?q=${encodeURIComponent(query)}&page=1`,
-      {
-        signal: ctrl.signal,
-        headers: {
-          "User-Agent": BROWSER_UA,
-          "Accept-Language": "pt-BR,pt;q=0.9",
-        },
-      },
-    );
-    clearTimeout(t);
+    const qEnc = encodeURIComponent(query);
+    const [buscapeOffers, zoomOffers, kabumOffers] = await Promise.all([
+      fetchMosaicoRefOffers(`https://www.buscape.com.br/search?q=${qEnc}&page=1`, "Buscapé"),
+      fetchMosaicoRefOffers(`https://www.zoom.com.br/search?q=${qEnc}&page=1`, "Zoom"),
+      fetchKabumRefOffers(query),
+    ]);
 
-    if (!res.ok) {
-      throw new Error(`HTTP_${res.status}`);
-    }
-    const html = await res.text();
-    const allNewCards = parseBuscapeSearchHtml(html, "https://www.buscape.com.br").filter(
-      (c) => isRelevantToQuery(c.title, query) && (!c.condition || c.condition === "Novo"),
-    );
+    const combined = [...buscapeOffers, ...zoomOffers, ...kabumOffers];
+    const allNewCards = combined.filter((c) => isNewMainProductMatch(c.title, query));
 
-    // If the user did not ask for Pro/Max/Mini/Ultra/Plus, prefer exact base-model offers for reference price
+    // Prefer exact base-model offers when user didn't ask for Pro/Max/Mini/Ultra/Plus
     const normQuery = normalizeText(query);
-    const variantWords = ["pro", "max", "mini", "ultra", "plus", "slim", "bundle"];
-    const excludedVariants = variantWords.filter(
+    const phoneTierMods = ["pro", "max", "mini", "ultra", "plus"].filter(
       (v) => !new RegExp(`\\b${v}\\b`).test(normQuery),
     );
     const exactBaseCards =
-      excludedVariants.length > 0
+      phoneTierMods.length > 0
         ? allNewCards.filter((c) => {
             const nt = normalizeText(c.title);
-            // Only exclude smartphone tier modifiers (pro/max/mini/ultra/plus) when comparing base models
-            const phoneTierMods = ["pro", "max", "mini", "ultra", "plus"].filter((v) =>
-              excludedVariants.includes(v),
-            );
             return !phoneTierMods.some((mod) => new RegExp(`\\b${mod}\\b`).test(nt));
           })
         : allNewCards;
 
     const cards = exactBaseCards.length > 0 ? exactBaseCards : allNewCards;
-
     const prices = cards
       .map((c) => c.price)
       .filter((p) => Number.isFinite(p) && p > 0)
@@ -351,9 +528,7 @@ async function lookupLiveRetailNewReference(query: string): Promise<ProductRefer
         ? prices[mid]
         : Math.round((prices[mid - 1] + prices[mid]) / 2);
 
-    const merchants = Array.from(
-      new Set(cards.map((c) => c.merchant).filter(Boolean) as string[]),
-    ).slice(0, 3);
+    const merchants = Array.from(new Set(cards.map((c) => c.merchant).filter(Boolean))).slice(0, 4);
 
     return {
       kind: "retail_new",
@@ -364,8 +539,8 @@ async function lookupLiveRetailNewReference(query: string): Promise<ProductRefer
       label: cards[0].title,
       source:
         merchants.length > 0
-          ? `Lojas BR (Buscapé · ${merchants.join(", ")})`
-          : "Lojas oficiais BR (Buscapé · novo)",
+          ? `Lojas BR (${merchants.join(", ")})`
+          : "Lojas oficiais BR (novo)",
       consultedAt: nowIso,
       consultedDateLabel: dateLabel,
       note: `Mediana de ${prices.length} oferta(s) do produto novo nas lojas em ${dateLabel} (faixa R$ ${prices[0].toLocaleString("pt-BR")} a R$ ${prices[prices.length - 1].toLocaleString("pt-BR")}).`,
