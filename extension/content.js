@@ -20,7 +20,7 @@
     if (h.includes("shopee.com.br")) return "Shopee";
     if (h.includes("aliexpress.com")) return "AliExpress";
     if (h.includes("buscape.com.br")) return "Lojas BR";
-    return "Marketplace aberto";
+    return h.replace(/^www\./, "") || "Loja aberta";
   }
 
   function isSafeHttpUrl(raw) {
@@ -55,7 +55,7 @@
 
   function parseBrlPrice(text) {
     if (!text) return 0;
-    const match = String(text).match(/R\$\s*([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]+)(?:,([0-9]{2}))?/i);
+    const match = String(text).match(/por\s*R\$\s*([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]+)(?:,([0-9]{2}))?/i) || String(text).match(/R\$\s*([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]+)(?:,([0-9]{2}))?/i);
     if (!match) return 0;
     const integer = match[1].replace(/\./g, "");
     const cents = match[2] ? `.${match[2]}` : "";
