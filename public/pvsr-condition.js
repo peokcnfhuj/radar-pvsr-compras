@@ -62,3 +62,58 @@
   setInterval(apply, 3000);
   apply();
 })();
+
+
+// 22:15 linguagem simples: oboticario base maquiagem = base de maquiagem da O Boticario
+(() => {
+  const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const stores = [
+    { keys: ["oboticario", "boticario"], name: "O Boticario", url: (q) => "https://www.boticario.com.br/busca/?q=" + encodeURIComponent(q) },
+    { keys: ["natura"], name: "Natura", url: (q) => "https://www.natura.com.br/busca?q=" + encodeURIComponent(q) },
+    { keys: ["avon"], name: "Avon", url: (q) => "https://www.avon.com.br/busca?q=" + encodeURIComponent(q) },
+    { keys: ["mercado livre", "mercadolivre"], name: "Mercado Livre", url: (q) => "https://lista.mercadolivre.com.br/" + encodeURIComponent(q).replace(/%20/g, "-") },
+    { keys: ["shopee"], name: "Shopee", url: (q) => "https://shopee.com.br/search?keyword=" + encodeURIComponent(q) },
+    { keys: ["olx"], name: "OLX", url: (q) => "https://www.olx.com.br/brasil?q=" + encodeURIComponent(q) }
+  ];
+  const stop = new Set(["barato","barata","pra","para","revender","revenda","sem","golpe","quero","comprar","procura","procurar","achar","ate","com","de","da","do","o","a","um","uma","por","favor"]);
+  function understand(raw) {
+    const t = norm(raw).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+    if (t.length < 3) return null;
+    const store = stores.find((s) => s.keys.some((k) => t.includes(k)));
+    let product = t;
+    if (store) store.keys.forEach((k) => { product = product.replace(k, " "); });
+    const cond = /recondicionad/.test(t) ? "Recondicionado" : /\busado\b|seminovo/.test(t) ? "Usado" : /\bnovo\b|lacrado/.test(t) ? "Novo" : "";
+    const budget = (t.match(/ate\s*(\d{2,})/) || [])[1];
+    product = product.split(" ").filter((w) => w && !stop.has(w) && !/^\d+$/.test(w) || /^(iphone|ps5|gol)$/.test(w)).join(" ").trim() || t;
+    if (/base/.test(t) && /maquiagem|boticario/.test(t)) product = "base de maquiagem";
+    return { store, product, cond, budget, raw };
+  }
+  const box = document.createElement("section");
+  box.id = "pvsr-understood";
+  box.style.cssText = "margin:14px auto;max-width:1180px;padding:14px;border:2px solid rgba(52,211,153,.55);border-radius:16px;background:rgba(8,24,18,.95);color:#e8eef7;font-family:system-ui;display:none";
+  document.body.prepend(box);
+  function show(raw) {
+    const u = understand(raw);
+    if (!u) { box.style.display = "none"; return; }
+    box.style.display = "block";
+    box.innerHTML = "";
+    const title = document.createElement("div");
+    title.style.cssText = "font-weight:800;color:#34d399;font-size:16px";
+    title.textContent = "IA entendeu: " + u.product + (u.store ? " da " + u.store.name : "") + (u.cond ? " | condicao: " + u.cond : "") + (u.budget ? " | ate R$ " + u.budget : "");
+    const sub = document.createElement("div");
+    sub.style.cssText = "font-size:13px;margin-top:6px;line-height:1.55";
+    sub.textContent = "Voce escreveu: \"" + raw + "\". Vou procurar \"" + u.product + "\"" + (u.store ? " na loja da marca (" + u.store.name + ") e nos marketplaces" : " nos marketplaces e lojas") + ", comparando so entre iguais. Se nao achar aqui, pesquise no site original pelo botao abaixo - sem inventar produto nem preco.";
+    box.append(title, sub);
+    if (u.store) {
+      const a = document.createElement("a");
+      a.href = u.store.url(u.product); a.target = "_blank"; a.rel = "noreferrer";
+      a.textContent = "Pesquisar \"" + u.product + "\" no site da " + u.store.name;
+      a.style.cssText = "display:inline-block;margin-top:10px;padding:9px 18px;border-radius:999px;background:#34d399;color:#06281b;font-weight:800;text-decoration:none";
+      box.appendChild(a);
+    }
+  }
+  document.addEventListener("input", (e) => {
+    const el = e.target;
+    if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA") && el.value && el.value.length >= 3) show(el.value);
+  }, true);
+})();
