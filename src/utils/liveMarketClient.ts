@@ -1,10 +1,13 @@
 import type {
   CategoryId,
+  ListingCondition,
   MarketplaceId,
   MarketplaceScanStatus,
+  ProductReferenceInfo,
   RadarListing,
+  ScanSummaryInfo,
 } from "../types/radar";
-import { buildMarketplaceSearchUrls } from "./radarEngine";
+import { buildMarketplaceSearchUrls, upgradeMercadoLivrePhotoUrl } from "./radarEngine";
 
 const FIPE_DIRECT_BASE = "https://parallelum.com.br/fipe/api/v1";
 
@@ -31,7 +34,10 @@ export async function fetchApiJsonSafe<T>(
       };
     }
     return { ok: true, data: json as T };
-  } catch {
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
     return {
       ok: false,
       staticFallback: true,
@@ -44,12 +50,17 @@ async function tryBrowserDirectMercadoLivre(params: {
   query: string;
   city: string;
   category: CategoryId;
-  maxPrice: number;
+  signal?: AbortSignal;
 }): Promise<RadarListing[]> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 4500);
+  const onOuterAbort = () => controller.abort();
+  params.signal?.addEventListener("abort", onOuterAbort);
+
   try {
-    const mlUrl = `https://api.mercadolibre.com/sites/MLB/search?q=${encodeURIComponent(params.query)}&limit=12`;
+    const mlUrl = `https://api.mercadolibre.com/sites/MLB/search?q=${encodeURIComponent(
+      params.query,
+    )}&limit=25`;
     const res = await fetch(mlUrl, { signal: controller.signal });
     if (!res.ok) return [];
     const data = (await res.json()) as {
@@ -60,6 +71,8 @@ async function tryBrowserDirectMercadoLivre(params: {
         thumbnail?: string;
         permalink?: string;
         address?: { city_name?: string; state_name?: string };
+        shipping?: { free_shipping?: boolean };
+        installments?: { quantity?: number; amount?: number; rate?: number };
         seller?: { nickname?: string };
         condition?: string;
       }>;
@@ -70,32 +83,49 @@ async function tryBrowserDirectMercadoLivre(params: {
         item.title &&
         typeof item.price === "number" &&
         item.price > 0 &&
-        item.permalink &&
-        (params.maxPrice <= 0 || item.price <= params.maxPrice * 1.45),
+        item.permalink,
     );
 
-    return filtered.slice(0, 10).map((item, idx) => {
+    return filtered.slice(0, 20).map((item, idx) => {
       const addrCity = item.address?.city_name
         ? `${item.address.city_name}${item.address.state_name ? ` - ${item.address.state_name}` : ""}`
         : params.city;
+      const condLabel: ListingCondition | undefined =
+        item.condition === "used"
+          ? "Usado"
+          : item.condition === "new"
+            ? "Novo"
+            : undefined;
+      const freeShip = Boolean(item.shipping?.free_shipping);
+      const instText =
+        item.installments?.quantity && item.installments?.amount
+          ? `${item.installments.quantity}x R$ ${Math.round(item.installments.amount)}${
+              item.installments.rate === 0 ? " sem juros" : ""
+            }`
+          : undefined;
       return {
         id: `ml-browser-${item.id || idx}`,
         title: item.title!,
         category: params.category,
         marketplace: "Mercado Livre",
         city: addrCity,
-        distanceKm: 12 + idx * 8,
+        distanceKm: 14 + idx * 6,
         price: Math.round(item.price || 0),
-        description: `Anúncio real lido direto da busca pública do Mercado Livre${item.condition === "used" ? " · Usado" : item.condition === "new" ? " · Novo" : ""}${item.seller?.nickname ? ` · Vendedor: ${item.seller.nickname}` : ""}.`,
-        photoUrl: item.thumbnail?.replace(/^http:\/\//i, "https://"),
+        shippingCost: freeShip ? 0 : null,
+        freeShipping: freeShip,
+        installmentsText: instText,
+        warrantyOrInvoice: condLabel === "Novo",
+        condition: condLabel,
+        description: `Anúncio real lido direto da API pública do Mercado Livre${condLabel ? ` · ${condLabel}` : ""}${freeShip ? " · Frete grátis" : ""}${item.seller?.nickname ? ` · Vendedor: ${item.seller.nickname}` : ""}.`,
+        photoUrl: upgradeMercadoLivrePhotoUrl(item.thumbnail),
         originalUrl: item.permalink,
         sellerName: item.seller?.nickname,
         sellerAccountAgeDays: 365,
         sellerCompletedSales: 10,
         isExample: false,
-        sourceLabel: "Anúncio real · Mercado Livre",
+        sourceLabel: "Anúncio real · Mercado Livre (navegador)",
         radarAngleDeg: (idx * 37 + 22) % 360,
-        radarRadiusPct: 30 + ((idx * 13) % 52),
+        radarRadiusPct: 26 + ((idx * 13) % 56),
         postedLabel: "Ao vivo agora",
       };
     });
@@ -103,7 +133,45 @@ async function tryBrowserDirectMercadoLivre(params: {
     return [];
   } finally {
     window.clearTimeout(timer);
+    params.signal?.removeEventListener("abort", onOuterAbort);
   }
+}
+
+export async function fetchReferencePriceLive(params: {
+  query: string;
+  category: CategoryId;
+  signal?: AbortSignal;
+}): Promise<ProductReferenceInfo> {
+  const res = await fetchApiJsonSafe<ProductReferenceInfo>("/api/radar/reference-price", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      query: params.query,
+      category: params.category,
+    }),
+    signal: params.signal,
+  });
+
+  if (res.ok) {
+    return res.data;
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    kind: "unconfirmed",
+    referencePrice: null,
+    label: params.query,
+    source: "Referência não confirmada",
+    consultedAt: nowIso,
+    consultedDateLabel: new Intl.DateTimeFormat("pt-BR", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(nowIso)),
+    note: "Não foi possível consultar o preço de referência externo agora — usando apenas a mediana dos anúncios reais.",
+  };
 }
 
 export async function runLiveRadarScan(params: {
@@ -112,70 +180,120 @@ export async function runLiveRadarScan(params: {
   maxPrice: number;
   category: CategoryId;
   marketplaces: MarketplaceId[];
+  maxPagesPerSource?: number;
+  signal?: AbortSignal;
 }): Promise<{
   listings: RadarListing[];
   statuses: MarketplaceScanStatus[];
+  summary: ScanSummaryInfo;
+  referenceInfo: ProductReferenceInfo;
   backendAvailable: boolean;
 }> {
   const searchUrls = buildMarketplaceSearchUrls(params.query, params.city, params.maxPrice);
 
-  // 1. Try server-side scan first (zero browser console errors when Express backend is present)
   let backendAvailable = false;
   let serverListings: RadarListing[] = [];
   let serverStatuses: Array<{
-    marketplace: string;
+    marketplace: MarketplaceId;
     state: "live_ok" | "blocked_open_direct" | "manual_only";
     foundCount: number;
+    rawScannedCount?: number;
+    pagesScanned?: number;
+    httpStatus?: number;
+    errorDetail?: string;
     message: string;
   }> = [];
+  let serverSummary: ScanSummaryInfo | null = null;
 
-  const serverRes = await fetchApiJsonSafe<{
-    listings: Array<Omit<RadarListing, "category">>;
-    statuses: typeof serverStatuses;
-  }>("/api/radar/scan", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      query: params.query,
-      city: params.city,
-      maxPrice: params.maxPrice,
-      marketplaces: params.marketplaces,
-      category: params.category,
+  // Run multi-source server scan AND live FIPE/retail reference lookup in parallel!
+  const [serverRes, referenceInfo] = await Promise.all([
+    fetchApiJsonSafe<{
+      listings: Array<Omit<RadarListing, "category">>;
+      statuses: typeof serverStatuses;
+      summary: ScanSummaryInfo;
+    }>("/api/radar/scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query: params.query,
+        city: params.city,
+        maxPrice: params.maxPrice,
+        marketplaces: params.marketplaces,
+        category: params.category,
+        maxPagesPerSource: params.maxPagesPerSource || 5,
+      }),
+      signal: params.signal,
     }),
-  });
+    fetchReferencePriceLive({
+      query: params.query,
+      category: params.category,
+      signal: params.signal,
+    }),
+  ]);
 
   if (serverRes.ok) {
     backendAvailable = true;
     serverListings = (serverRes.data.listings || []).map((l) => ({
       ...l,
       category: params.category,
+      fipeReference:
+        referenceInfo.kind === "fipe" && referenceInfo.referencePrice
+          ? {
+              code: referenceInfo.fipeCode || "FIPE",
+              value: referenceInfo.referencePrice,
+              month: referenceInfo.referenceMonth || referenceInfo.consultedDateLabel,
+              vehicleLabel: referenceInfo.label,
+            }
+          : l.fipeReference,
     }));
     serverStatuses = serverRes.data.statuses || [];
+    serverSummary = serverRes.data.summary || null;
   }
 
-  // 2. If running statically (e.g., Vercel without /api/*), try browser-direct public Mercado Livre read
-  //    from the user's residential IP (which often succeeds even when datacenter IPs get 403).
+  // Only try direct browser ML API in pure static mode (no server), preventing redundant 403 console noise
+  const shouldTryBrowserMl =
+    params.marketplaces.includes("Mercado Livre") && !backendAvailable;
+
   let browserMlListings: RadarListing[] = [];
-  if (!backendAvailable && params.marketplaces.includes("Mercado Livre")) {
+  if (shouldTryBrowserMl && !params.signal?.aborted) {
     browserMlListings = await tryBrowserDirectMercadoLivre({
       query: params.query,
       city: params.city,
       category: params.category,
-      maxPrice: params.maxPrice,
+      signal: params.signal,
     });
   }
 
-  const finalListings =
-    browserMlListings.length > 0 ? browserMlListings : serverListings;
+  // Merge browser ML listings (if any) with server listings and deduplicate cleanly
+  const mergedListings: RadarListing[] = [];
+  const seenKeys = new Set<string>();
+  for (const item of [...browserMlListings, ...serverListings]) {
+    const key = `${(item.originalUrl || item.id).split("#")[0].toLowerCase()}|${Math.round(item.price)}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    mergedListings.push(item);
+  }
 
-  const statuses: MarketplaceScanStatus[] = params.marketplaces.map((mp) => {
+  // Build ordered status list covering all selected marketplaces + Lojas BR
+  const statusMarketplaces: MarketplaceId[] = [...params.marketplaces];
+  if (
+    !statusMarketplaces.includes("Lojas BR") &&
+    serverStatuses.some((s) => s.marketplace === "Lojas BR")
+  ) {
+    statusMarketplaces.push("Lojas BR");
+  }
+
+  const statuses: MarketplaceScanStatus[] = statusMarketplaces.map((mp) => {
     if (mp === "Mercado Livre" && browserMlListings.length > 0) {
       return {
         marketplace: mp,
         state: "live_ok",
         foundCount: browserMlListings.length,
+        rawScannedCount: browserMlListings.length,
+        pagesScanned: 1,
+        httpStatus: 200,
         searchUrl: searchUrls[mp],
-        message: `${browserMlListings.length} anúncio(s) real(is) lido(s) ao vivo no navegador.`,
+        message: `${browserMlListings.length} anúncio(s) real(is) lido(s) ao vivo direto pelo seu navegador.`,
       };
     }
 
@@ -185,33 +303,73 @@ export async function runLiveRadarScan(params: {
         marketplace: mp,
         state: fromServer.state,
         foundCount: fromServer.foundCount,
+        rawScannedCount: fromServer.rawScannedCount,
+        pagesScanned: fromServer.pagesScanned,
+        httpStatus: fromServer.httpStatus,
+        errorDetail: fromServer.errorDetail,
         searchUrl: searchUrls[mp],
         message: fromServer.message,
       };
     }
 
-    if (mp === "Mercado Livre") {
+    if (mp === "Facebook Marketplace") {
       return {
         marketplace: mp,
-        state: "blocked_open_direct",
+        state: "manual_only",
         foundCount: 0,
+        rawScannedCount: 0,
+        pagesScanned: 0,
+        errorDetail: "Exige login na sua conta do Facebook.",
         searchUrl: searchUrls[mp],
         message:
-          "Busca pública bloqueou leitura automática — abra a busca oficial em nova aba e cole o anúncio aqui.",
+          "Exige login na sua conta — abra a busca real ou use a Extensão Chrome Radar PVSR logado.",
       };
     }
 
     return {
       marketplace: mp,
-      state: "manual_only",
+      state: "blocked_open_direct",
       foundCount: 0,
+      rawScannedCount: 0,
+      pagesScanned: 1,
+      errorDetail: "Leitura automática bloqueada nesta fonte.",
       searchUrl: searchUrls[mp],
       message:
-        "Exige acesso direto sem API aberta — abra a busca real em nova aba e importe o anúncio aqui.",
+        "Fonte bloqueou leitura automática — abra a busca oficial em nova aba ou use a Extensão Chrome.",
     };
   });
 
-  return { listings: finalListings, statuses, backendAvailable };
+  const summary: ScanSummaryInfo = serverSummary
+    ? {
+        ...serverSummary,
+        totalScannedRaw: serverSummary.totalScannedRaw + browserMlListings.length,
+        totalAfterDedupe: mergedListings.length,
+        totalReturned: mergedListings.length,
+        sourcesWithResults: Array.from(
+          new Set(mergedListings.map((l) => l.merchantName || l.marketplace)),
+        ),
+      }
+    : {
+        query: params.query,
+        city: params.city,
+        totalScannedRaw: mergedListings.length,
+        totalAfterDedupe: mergedListings.length,
+        totalReturned: mergedListings.length,
+        totalPagesScanned: browserMlListings.length > 0 ? 1 : 0,
+        sourcesWithResults: Array.from(
+          new Set(mergedListings.map((l) => l.merchantName || l.marketplace)),
+        ),
+        cached: false,
+        scannedAt: new Date().toISOString(),
+      };
+
+  return {
+    listings: mergedListings,
+    statuses,
+    summary,
+    referenceInfo,
+    backendAvailable,
+  };
 }
 
 export async function tryImportPublicAdUrl(url: string): Promise<{
@@ -222,6 +380,7 @@ export async function tryImportPublicAdUrl(url: string): Promise<{
     description: string;
     photoUrl?: string;
     price: number;
+    condition?: ListingCondition;
     originalUrl: string;
   };
 }> {
@@ -233,6 +392,7 @@ export async function tryImportPublicAdUrl(url: string): Promise<{
       description: string;
       photoUrl?: string;
       price: number;
+      condition?: ListingCondition;
       originalUrl: string;
     };
   }>("/api/radar/import-url", {
@@ -274,7 +434,6 @@ export async function fetchFipeLive<T>(
     return apiRes.data;
   }
 
-  // Direct CORS fallback for static Vercel deploy
   let directUrl = `${FIPE_DIRECT_BASE}/${params.vehicleType}/marcas`;
   if (kind === "models") {
     directUrl = `${FIPE_DIRECT_BASE}/${params.vehicleType}/marcas/${params.brandCode}/modelos`;

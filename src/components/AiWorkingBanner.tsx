@@ -13,18 +13,91 @@ import {
   type AiJobBannerState,
 } from "../utils/aiClient";
 
+export interface RadarScanBannerProgress {
+  active: boolean;
+  query: string;
+  currentPage: number;
+  totalPages: number;
+  stageLabel: string;
+  elapsedSec: number;
+}
+
 interface AiWorkingBannerProps {
   job: AiJobBannerState;
+  scanProgress?: RadarScanBannerProgress | null;
   onCancel: () => void;
+  onCancelScan?: () => void;
   onDismiss: () => void;
 }
 
 export const AiWorkingBanner: React.FC<AiWorkingBannerProps> = ({
   job,
+  scanProgress = null,
   onCancel,
+  onCancelScan,
   onDismiss,
 }) => {
-  if (job.status === "idle") return null;
+  const isScanOnly = job.status === "idle" && Boolean(scanProgress?.active);
+  if (job.status === "idle" && !isScanOnly) return null;
+
+  if (isScanOnly && scanProgress) {
+    const pct = Math.min(
+      95,
+      Math.max(12, Math.round((scanProgress.currentPage / Math.max(1, scanProgress.totalPages)) * 100)),
+    );
+    const formattedScanTime = `${scanProgress.elapsedSec.toFixed(1)}s`;
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="ai-working-banner"
+        className="sticky top-[62px] z-30 border-b border-[#10E88A]/45 bg-[#061314]/96 shadow-[0_8px_32px_rgba(0,0,0,0.65)] backdrop-blur-md md:top-[57px]"
+      >
+        <div className="mx-auto max-w-[1320px] px-4 py-3 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="relative flex h-3 w-3 shrink-0" aria-hidden="true">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#10E88A] opacity-75" />
+                <span className="relative inline-flex h-3 w-3 rounded-full bg-[#10E88A]" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="font-mono text-xs font-bold tracking-wider text-[#10E88A]">
+                    IA TRABALHANDO
+                  </span>
+                  <span className="text-xs font-medium text-white truncate">
+                    Varrendo “{scanProgress.query}” · página {scanProgress.currentPage} de{" "}
+                    {scanProgress.totalPages}
+                  </span>
+                  <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold tabular-nums text-[#F3C969]">
+                    <Clock className="h-3 w-3" />
+                    {formattedScanTime}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[#94A3B8]">{scanProgress.stageLabel}</p>
+              </div>
+            </div>
+            {onCancelScan && (
+              <button
+                type="button"
+                onClick={onCancelScan}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/50 bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-200 transition-colors hover:bg-red-500/25 whitespace-nowrap shrink-0"
+              >
+                <OctagonX className="h-3.5 w-3.5" />
+                Cancelar
+              </button>
+            )}
+          </div>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#10E88A] to-[#F3C969] transition-all duration-300"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const progress = computeAiProgressStage(job.elapsedSec, AI_PIPELINE_STAGES);
   const formattedTime = `${job.elapsedSec.toFixed(1)}s`;

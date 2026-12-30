@@ -4,9 +4,11 @@ import {
   Bell,
   BellOff,
   CheckCircle2,
+  Chrome,
   ExternalLink,
   FlaskConical,
   Heart,
+  Info,
   Loader2,
   Radar,
   Radio,
@@ -18,6 +20,7 @@ import {
 import type {
   ActiveTab,
   CategoryId,
+  ConditionFilter,
   DataFeedMode,
   EnrichedListing,
   HistoryEntry,
@@ -25,7 +28,9 @@ import type {
   MarketplaceId,
   MarketplaceScanStatus,
   MonitorAlertRule,
+  ProductReferenceInfo,
   RadarListing,
+  ScanSummaryInfo,
 } from "./types/radar";
 import {
   BRAZIL_CITIES,
@@ -36,9 +41,12 @@ import {
 import {
   ALL_MARKETPLACES,
   buildMarketplaceSearchUrls,
+  calculateLowestVsCommonSummary,
   enrichListings,
   formatBRL,
   generateRadarBriefing,
+  pickTwoTopHighlights,
+  sortListingsLowestPriceFirst,
 } from "./utils/radarEngine";
 import { runLiveRadarScan } from "./utils/liveMarketClient";
 import {
@@ -75,12 +83,17 @@ import {
   CompareListingsModal,
   type AiCompareVerdict,
 } from "./components/CompareListingsModal";
-import { AiWorkingBanner } from "./components/AiWorkingBanner";
+import {
+  AiWorkingBanner,
+  type RadarScanBannerProgress,
+} from "./components/AiWorkingBanner";
 import {
   AiFreeSearchBar,
   type AiCitationLink,
   type AiFreeSearchPayload,
 } from "./components/AiFreeSearchBar";
+import { TopHighlightsBanner } from "./components/TopHighlightsBanner";
+import { ExtensionSection } from "./components/ExtensionSection";
 import { CityPricesView } from "./components/CityPricesView";
 import { InventoryDashboard } from "./components/InventoryDashboard";
 import { HistoryView } from "./components/HistoryView";
@@ -118,11 +131,15 @@ export default function App() {
     loadRealListings(),
   );
   const [scanStatuses, setScanStatuses] = useState<MarketplaceScanStatus[]>([]);
+  const [scanSummary, setScanSummary] = useState<ScanSummaryInfo | null>(null);
+  const [referenceInfo, setReferenceInfo] = useState<ProductReferenceInfo | null>(null);
+  const [scanProgress, setScanProgress] = useState<RadarScanBannerProgress | null>(null);
 
   // Listing filters, comparison, and assisted purchase modal
   const [listFilter, setListFilter] = useState<
     "todos" | "oportunidades" | "favoritos" | "caixa" | "seguros"
   >("todos");
+  const [conditionFilter, setConditionFilter] = useState<ConditionFilter>("todas");
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [isCompareOpen, setIsCompareOpen] = useState<boolean>(false);
   const [activeBuyListing, setActiveBuyListing] = useState<EnrichedListing | null>(null);
@@ -186,6 +203,8 @@ export default function App() {
   useEffect(() => saveRealListings(importedRealListings), [importedRealListings]);
 
   const scanTimerRef = useRef<number | null>(null);
+  const scanProgressTimerRef = useRef<number | null>(null);
+  const scanFetchAbortRef = useRef<AbortController | null>(null);
   const scanAbortRef = useRef<number>(0);
   const aiAbortRef = useRef<AbortController | null>(null);
   const aiRunTokenRef = useRef<number>(0);
@@ -334,9 +353,17 @@ export default function App() {
     [query, selectedCategory, city, budget],
   );
 
-  // Effective per-marketplace statuses (never invent results)
+  // Effective per-marketplace statuses (never invent results, include Lojas BR when returned)
   const displayedMarketplaceStatuses: MarketplaceScanStatus[] = useMemo(() => {
-    return selectedMarketplaces.map((mp) => {
+    const orderedSources: MarketplaceId[] = [...selectedMarketplaces];
+    if (
+      !orderedSources.includes("Lojas BR") &&
+      scanStatuses.some((s) => s.marketplace === "Lojas BR")
+    ) {
+      orderedSources.push("Lojas BR");
+    }
+
+    return orderedSources.map((mp) => {
       const existing = scanStatuses.find((s) => s.marketplace === mp);
       if (existing) {
         return {
@@ -350,8 +377,8 @@ export default function App() {
         foundCount: 0,
         searchUrl: directSearchUrls[mp],
         message: isScanning
-          ? "Verificando acesso público e preparando busca filtrada..."
-          : "Pronto para abrir busca real filtrada por produto, região e caixa.",
+          ? "Varrendo páginas públicas e preparando busca filtrada..."
+          : "Pronto para varrer e abrir busca real filtrada por produto, região e caixa.",
       };
     });
   }, [selectedMarketplaces, scanStatuses, directSearchUrls, isScanning]);
@@ -361,8 +388,10 @@ export default function App() {
   const matchedRawListings = useMemo(() => {
     if (feedMode === "real") {
       const combinedReal = [...importedRealListings, ...liveFetchedListings];
-      return combinedReal.filter((item) =>
-        selectedMarketplaces.includes(item.marketplace),
+      return combinedReal.filter(
+        (item) =>
+          item.marketplace === "Lojas BR" ||
+          selectedMarketplaces.includes(item.marketplace),
       );
     }
 
@@ -403,13 +432,20 @@ export default function App() {
     [matchedRawListings],
   );
 
-  // Stop scan cleanly
+  // Stop scan cleanly (cancels active HTTP scan while preserving already-found ads)
   const stopRadarScan = useCallback(() => {
     scanAbortRef.current += 1;
+    scanFetchAbortRef.current?.abort();
+    scanFetchAbortRef.current = null;
     if (scanTimerRef.current !== null) {
       window.clearInterval(scanTimerRef.current);
       scanTimerRef.current = null;
     }
+    if (scanProgressTimerRef.current !== null) {
+      window.clearInterval(scanProgressTimerRef.current);
+      scanProgressTimerRef.current = null;
+    }
+    setScanProgress(null);
     setIsScanning(false);
   }, []);
 
@@ -504,34 +540,93 @@ export default function App() {
         return;
       }
 
-      // REAL MODE SCAN (non-blocking — runs in parallel with AI when triggered by Busca livre com IA)
+      // REAL MODE MULTI-PAGE SCAN (non-blocking — runs in parallel with AI when triggered by Busca livre com IA)
+      const fetchController = new AbortController();
+      scanFetchAbortRef.current = fetchController;
+      const scanStartedAt = Date.now();
+      const totalPagesPlanned = 5;
+
+      setScanProgress({
+        active: true,
+        query: effectiveQuery || effectiveCategory,
+        currentPage: 1,
+        totalPages: totalPagesPlanned,
+        stageLabel:
+          "Varrendo múltiplas páginas dos marketplaces e consultando FIPE / referência ao vivo...",
+        elapsedSec: 0,
+      });
+
+      const stageLabels = [
+        "Varrendo página 1 de 5 nos marketplaces e lojas brasileiras...",
+        "Varrendo páginas 2 e 3 em paralelo · filtrando acessórios e duplicados...",
+        "Varrendo páginas 4 e 5 · conferindo fotos, preços reais e frete...",
+        "Consultando Tabela FIPE / preço de referência novo ao vivo...",
+        "Organizando menor preço no topo e calculando Melhor condição para você...",
+      ];
+
+      scanProgressTimerRef.current = window.setInterval(() => {
+        const elapsed = (Date.now() - scanStartedAt) / 1000;
+        const pageIdx = Math.min(totalPagesPlanned, Math.max(1, Math.floor(elapsed / 0.9) + 1));
+        setScanProgress({
+          active: true,
+          query: effectiveQuery || effectiveCategory,
+          currentPage: pageIdx,
+          totalPages: totalPagesPlanned,
+          stageLabel: stageLabels[Math.min(stageLabels.length - 1, pageIdx - 1)],
+          elapsedSec: elapsed,
+        });
+      }, 200);
+
       setScanStatuses(
         selectedMarketplaces.map((mp) => ({
           marketplace: mp,
           state: "scanning",
           foundCount: 0,
           searchUrl: effectiveUrls[mp],
-          message: "Varrendo acesso público e montando link filtrado...",
+          message: "Varrendo páginas públicas (até 5 páginas) e montando link filtrado...",
         })),
       );
 
-      const scanResult = await runLiveRadarScan({
-        query: effectiveQuery || effectiveCategory,
-        city: effectiveCity,
-        maxPrice: effectiveBudget,
-        category: effectiveCategory,
-        marketplaces: selectedMarketplaces,
-      });
+      let scanResult;
+      try {
+        scanResult = await runLiveRadarScan({
+          query: effectiveQuery || effectiveCategory,
+          city: effectiveCity,
+          maxPrice: effectiveBudget,
+          category: effectiveCategory,
+          marketplaces: selectedMarketplaces,
+          maxPagesPerSource: totalPagesPlanned,
+          signal: fetchController.signal,
+        });
+      } catch {
+        if (scanProgressTimerRef.current !== null) {
+          window.clearInterval(scanProgressTimerRef.current);
+          scanProgressTimerRef.current = null;
+        }
+        setScanProgress(null);
+        setIsScanning(false);
+        return;
+      }
+
+      if (scanProgressTimerRef.current !== null) {
+        window.clearInterval(scanProgressTimerRef.current);
+        scanProgressTimerRef.current = null;
+      }
+      setScanProgress(null);
 
       if (scanAbortRef.current !== runToken) {
-        return; // User hit "Parar busca"
+        return; // User hit "Parar busca" / "Cancelar"
       }
 
       setLiveFetchedListings(scanResult.listings);
       setScanStatuses(scanResult.statuses);
+      setScanSummary(scanResult.summary);
+      setReferenceInfo(scanResult.referenceInfo);
 
-      const combinedReal = [...importedRealListings, ...scanResult.listings].filter((item) =>
-        selectedMarketplaces.includes(item.marketplace),
+      const combinedReal = [...importedRealListings, ...scanResult.listings].filter(
+        (item) =>
+          item.marketplace === "Lojas BR" ||
+          selectedMarketplaces.includes(item.marketplace),
       );
 
       if (combinedReal.length > 0) {
@@ -564,8 +659,12 @@ export default function App() {
 
   useEffect(() => {
     return () => {
+      scanFetchAbortRef.current?.abort();
       if (scanTimerRef.current !== null) {
         window.clearInterval(scanTimerRef.current);
+      }
+      if (scanProgressTimerRef.current !== null) {
+        window.clearInterval(scanProgressTimerRef.current);
       }
     };
   }, []);
@@ -762,18 +861,50 @@ export default function App() {
     showToast(`Alerta salvo para "${rule.query}" até ${formatBRL(rule.maxPrice)}.`);
   }
 
-  const discoveredListings = enrichedListings.slice(0, discoveredCount);
+  // Discovered items arrive 1 by 1 in radar lock order, then reorganize LIVE with lowest price first
+  const discoveredListings = useMemo(
+    () => sortListingsLowestPriceFirst(enrichedListings.slice(0, discoveredCount)),
+    [enrichedListings, discoveredCount],
+  );
 
+  // Synced list for 2D radar so pin #1 always matches cheapest discovered card while preserving X/Y target counter
+  const radar2dSyncedListings = useMemo(
+    () => [...discoveredListings, ...enrichedListings.slice(discoveredCount)],
+    [discoveredListings, enrichedListings, discoveredCount],
+  );
+
+  // Mandatory default sort: lowest total disclosed price first inside EVERY filter
   const visibleFeedListings = useMemo(() => {
-    return discoveredListings.filter((item) => {
+    const filtered = discoveredListings.filter((item) => {
+      if (conditionFilter === "novo" && item.detectedCondition !== "Novo") {
+        return false;
+      }
+      if (
+        conditionFilter === "usado" &&
+        item.detectedCondition !== "Usado" &&
+        item.detectedCondition !== "Seminovo"
+      ) {
+        return false;
+      }
       if (listFilter === "oportunidades") return item.isOpportunity;
       if (listFilter === "favoritos") return favorites.includes(item.id);
-      if (listFilter === "caixa") return item.price <= budget;
+      if (listFilter === "caixa") return item.totalDisclosedPrice <= budget;
       if (listFilter === "seguros")
         return item.scam.level !== "Crítico" && item.scam.level !== "Alto";
       return true;
     });
-  }, [discoveredListings, listFilter, favorites, budget]);
+    return sortListingsLowestPriceFirst(filtered);
+  }, [discoveredListings, conditionFilter, listFilter, favorites, budget]);
+
+  const lowestVsCommonSummary = useMemo(
+    () => calculateLowestVsCommonSummary(visibleFeedListings, stats),
+    [visibleFeedListings, stats],
+  );
+
+  const topHighlights = useMemo(
+    () => pickTwoTopHighlights(visibleFeedListings, referenceInfo),
+    [visibleFeedListings, referenceInfo],
+  );
 
   const compareListings = useMemo(
     () =>
@@ -817,6 +948,13 @@ export default function App() {
     setFeedMode("real");
     window.setTimeout(() => {
       document.getElementById("importar-anuncio-real")?.scrollIntoView({ behavior: "smooth" });
+    }, 60);
+  }
+
+  function jumpToExtensionSection() {
+    setActiveTab("analisar");
+    window.setTimeout(() => {
+      document.getElementById("extensao-chrome")?.scrollIntoView({ behavior: "smooth" });
     }, 60);
   }
 
@@ -1039,6 +1177,14 @@ export default function App() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={jumpToExtensionSection}
+              className="inline-flex items-center gap-1.5 border-b-2 border-transparent py-1 text-sm font-medium text-[#F3C969] transition-colors hover:border-[#F3C969] hover:text-white whitespace-nowrap shrink-0"
+            >
+              <Chrome className="h-3.5 w-3.5" />
+              Extensão Chrome
+            </button>
           </nav>
 
           <button
@@ -1080,13 +1226,23 @@ export default function App() {
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={jumpToExtensionSection}
+            className="inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-medium text-[#F3C969] hover:text-white whitespace-nowrap shrink-0"
+          >
+            <Chrome className="h-3.5 w-3.5" />
+            Extensão
+          </button>
         </nav>
       </header>
 
-      {/* Fixed/Sticky "IA TRABALHANDO" Banner on EVERY AI call */}
+      {/* Fixed/Sticky "IA TRABALHANDO" Banner on EVERY AI call AND live multi-page Radar scan */}
       <AiWorkingBanner
         job={aiJob}
+        scanProgress={scanProgress}
         onCancel={handleCancelAi}
+        onCancelScan={stopRadarScan}
         onDismiss={() => setAiJob((cur) => ({ ...cur, status: "idle" }))}
       />
 
@@ -1129,39 +1285,21 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:pt-1">
-                {/* Strict Data Feed Mode Switcher */}
-                <div
-                  role="group"
-                  aria-label="Modo de dados do Radar"
-                  className="inline-flex rounded-xl border border-white/12 bg-[#0A1019] p-1"
-                >
-                  <button
-                    type="button"
-                    aria-pressed={feedMode === "real"}
-                    onClick={() => handleSwitchFeedMode("real")}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      feedMode === "real"
-                        ? "bg-[#10E88A] text-[#04110B]"
-                        : "text-[#A8B3C4] hover:text-white"
-                    }`}
-                  >
+                {feedMode === "real" ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-[#10E88A]/45 bg-[#071914] px-3 py-1.5 text-xs font-semibold text-[#10E88A] whitespace-nowrap shrink-0">
                     <Radio className="h-3.5 w-3.5" />
-                    Fluxo Real ({importedRealListings.length + liveFetchedListings.length})
-                  </button>
+                    Busca Real ({importedRealListings.length + liveFetchedListings.length})
+                  </span>
+                ) : (
                   <button
                     type="button"
-                    aria-pressed={feedMode === "exemplo"}
-                    onClick={() => handleSwitchFeedMode("exemplo")}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      feedMode === "exemplo"
-                        ? "bg-[#D4AF37] text-[#06090F]"
-                        : "text-[#A8B3C4] hover:text-white"
-                    }`}
+                    onClick={() => handleSwitchFeedMode("real")}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4AF37]/60 bg-[#D4AF37]/15 px-3 py-1.5 text-xs font-semibold text-[#F3C969] hover:bg-[#D4AF37]/25 whitespace-nowrap shrink-0"
                   >
                     <FlaskConical className="h-3.5 w-3.5" />
-                    Modo Exemplo
+                    Sair do Modo Exemplo → Busca Real
                   </button>
-                </div>
+                )}
 
                 <button
                   type="button"
@@ -1456,7 +1594,7 @@ export default function App() {
               {/* RIGHT PANEL (7 cols): Live 2D Radar Scope + Direct pt-BR Talking Assistant */}
               <div className="min-w-0 space-y-4 lg:col-span-7">
                 <RadarScanner2D
-                  listings={enrichedListings}
+                  listings={radar2dSyncedListings}
                   discoveredCount={discoveredCount}
                   isScanning={isScanning}
                   lockedListingId={lockedListingId}
@@ -1496,16 +1634,53 @@ export default function App() {
                 )}
               </div>
 
-              <div className="mt-3.5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              {/* Real Multi-Page Scan Telemetry Bar */}
+              {scanSummary && feedMode === "real" && (
+                <div
+                  data-testid="scan-telemetry-bar"
+                  className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#10E88A]/30 bg-[#071613] px-3.5 py-2.5 text-xs text-[#CBD5E1]"
+                >
+                  <span>
+                    <strong className="text-[#10E88A]">
+                      {scanSummary.totalScannedRaw} anúncio(s) varrido(s)
+                    </strong>{" "}
+                    em{" "}
+                    <strong className="text-white">
+                      {scanSummary.totalPagesScanned} página(s)
+                    </strong>{" "}
+                    ·{" "}
+                    <strong className="text-[#F3C969]">
+                      {scanSummary.totalAfterDedupe} único(s)
+                    </strong>{" "}
+                    após remover duplicados e acessórios
+                    {scanSummary.cached ? " (cache curto)" : ""}
+                  </span>
+                  {scanSummary.sourcesWithResults.length > 0 && (
+                    <span className="text-[11px] text-[#94A3B8]">
+                      Fontes com oferta real:{" "}
+                      <strong className="text-white">
+                        {scanSummary.sourcesWithResults.slice(0, 6).join(", ")}
+                      </strong>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <div className="mt-3.5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
                 {displayedMarketplaceStatuses.map((status) => (
                   <div
                     key={status.marketplace}
+                    data-testid={`source-status-${status.marketplace}`}
                     className="flex flex-col justify-between rounded-xl border border-white/10 bg-[#0B121D] p-3.5 text-xs"
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-white">
-                          {status.marketplace.replace("Facebook Marketplace", "Facebook")}
+                          {status.marketplace === "Facebook Marketplace"
+                            ? "Facebook"
+                            : status.marketplace === "Lojas BR"
+                              ? "Lojas BR (Buscapé)"
+                              : status.marketplace}
                         </span>
                         {status.state === "live_ok" ? (
                           <CheckCircle2 className="h-4 w-4 shrink-0 text-[#10E88A]" />
@@ -1515,20 +1690,44 @@ export default function App() {
                           <AlertCircle className="h-4 w-4 shrink-0 text-[#F3C969]" />
                         )}
                       </div>
+
+                      {status.state === "live_ok" ? (
+                        <p className="mt-1 font-mono text-[11px] font-semibold text-[#10E88A]">
+                          {status.foundCount} real(is) · {status.pagesScanned || 1} pág.
+                        </p>
+                      ) : status.httpStatus || status.errorDetail ? (
+                        <p className="mt-1 font-mono text-[10px] font-semibold text-amber-300">
+                          {status.httpStatus ? `HTTP ${status.httpStatus} · ` : ""}
+                          {status.errorDetail || "Bloqueado sem login"}
+                        </p>
+                      ) : null}
+
                       <p className="mt-1.5 leading-snug text-[#A8B3C4]">
                         {status.message}
                       </p>
                     </div>
 
-                    <a
-                      href={status.searchUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-3 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#10E88A]/40 bg-[#10E88A]/10 px-2.5 py-2 text-xs font-semibold text-[#10E88A] transition-colors hover:bg-[#10E88A]/22"
-                    >
-                      Abrir busca real
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
+                    <div className="mt-3 space-y-1.5">
+                      <a
+                        href={status.searchUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#10E88A]/40 bg-[#10E88A]/10 px-2.5 py-2 text-xs font-semibold text-[#10E88A] transition-colors hover:bg-[#10E88A]/22"
+                      >
+                        Abrir busca real
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                      {(status.state === "manual_only" ||
+                        status.state === "blocked_open_direct") && (
+                        <button
+                          type="button"
+                          onClick={jumpToExtensionSection}
+                          className="w-full text-center text-[10px] font-semibold text-[#F3C969] hover:underline"
+                        >
+                          Ou varrer logado com Extensão Chrome
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1582,8 +1781,20 @@ export default function App() {
               <div className="rounded-xl border border-[#10E88A]/30 bg-[#080D15] p-4">
                 <p className="text-xs text-[#10E88A]">Menor preço encontrado</p>
                 <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#10E88A]">
-                  {stats.count > 0 ? formatBRL(stats.min) : "—"}
+                  {lowestVsCommonSummary && lowestVsCommonSummary.lowestPrice > 0
+                    ? formatBRL(lowestVsCommonSummary.lowestPrice)
+                    : stats.count > 0
+                      ? formatBRL(stats.min)
+                      : "—"}
                 </p>
+                {lowestVsCommonSummary &&
+                  lowestVsCommonSummary.lowestPrice > 0 &&
+                  stats.count > 0 &&
+                  stats.min > lowestVsCommonSummary.lowestPrice && (
+                    <p className="mt-0.5 text-[11px] text-[#94A3B8]">
+                      Sem risco alto: <span className="font-mono text-[#E2E8F0]">{formatBRL(stats.min)}</span>
+                    </p>
+                  )}
               </div>
               <div className="rounded-xl border border-white/10 bg-[#080D15] p-4">
                 <p className="text-xs text-[#94A3B8]">Maior preço · Oportunidades</p>
@@ -1596,23 +1807,34 @@ export default function App() {
               </div>
             </section>
 
-            {/* Discovered Listings Feed */}
+            {/* Discovered Listings Feed — Always Ordered Lowest Price First */}
             <section aria-label="Lista de anúncios analisados" className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="font-display text-xl font-semibold text-white">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-display text-xl font-semibold text-white">
+                      {feedMode === "real"
+                        ? `Anúncios reais no Radar (${visibleFeedListings.length})`
+                        : `Anúncios de exemplo (${visibleFeedListings.length})`}
+                    </h2>
+                    <span className="rounded-md border border-[#10E88A]/45 bg-[#10E88A]/12 px-2 py-0.5 text-[11px] font-semibold text-[#10E88A]">
+                      Menor preço primeiro
+                    </span>
+                    {isScanning && (
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-[#F3C969]">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Reorganizando ao vivo...
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-xs text-[#94A3B8]">
                     {feedMode === "real"
-                      ? `Anúncios reais no Radar (${visibleFeedListings.length})`
-                      : `Anúncios de exemplo (${visibleFeedListings.length})`}
-                  </h2>
-                  <p className="text-xs text-[#94A3B8]">
-                    {feedMode === "real"
-                      ? "Clique em Comprar para ver o resumo de risco/lucro e abrir o anúncio original, ou selecione 2 itens para comparar lado a lado."
-                      : "Ambiente de demonstração separado. Alterne para Fluxo Real para importar e comprar anúncios reais."}
+                      ? "O mais barato sobe automaticamente para o topo com foto, preço grande e botão Comprar no anúncio original."
+                      : "Ambiente de demonstração separado. Os cards entram um a um com a trava da mira e se reorganizam pelo menor preço."}
                   </p>
                 </div>
 
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {(
                     [
                       ["todos", "Todos"],
@@ -1636,8 +1858,120 @@ export default function App() {
                       {label}
                     </button>
                   ))}
+
+                  <span
+                    aria-hidden="true"
+                    className="mx-1 hidden h-4 w-px bg-white/12 sm:inline-block"
+                  />
+
+                  {(
+                    [
+                      ["todas", "Condição: Todas"],
+                      ["novo", "Novo"],
+                      ["usado", "Usado / Seminovo"],
+                    ] as const
+                  ).map(([cond, condLabel]) => (
+                    <button
+                      key={cond}
+                      type="button"
+                      onClick={() => setConditionFilter(cond)}
+                      aria-pressed={conditionFilter === cond}
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        conditionFilter === cond
+                          ? "border-[#D4AF37]/70 bg-[#D4AF37]/16 text-[#F3C969]"
+                          : "border-white/10 bg-[#0D1420] text-[#94A3B8] hover:text-white"
+                      }`}
+                    >
+                      {condLabel}
+                    </button>
+                  ))}
                 </div>
               </div>
+
+              {/* Live Reference / FIPE Summary Bar + Common / Lowest Price */}
+              {lowestVsCommonSummary.count > 0 && (
+                <div className="space-y-2.5">
+                  <div
+                    data-testid="lowest-vs-common-bar"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#10E88A]/30 bg-[#071412] px-4 py-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#CBD5E1]">
+                      <span>
+                        Preço comum (mediana):{" "}
+                        <strong className="font-mono text-sm tabular-nums text-[#F3C969]">
+                          {formatBRL(lowestVsCommonSummary.commonPrice)}
+                        </strong>
+                      </span>
+                      <span>
+                        Médio:{" "}
+                        <strong className="font-mono text-sm tabular-nums text-white">
+                          {formatBRL(lowestVsCommonSummary.averagePrice)}
+                        </strong>
+                      </span>
+                      <span>
+                        Menor no topo:{" "}
+                        <strong className="font-mono text-sm tabular-nums text-[#10E88A]">
+                          {formatBRL(lowestVsCommonSummary.lowestPrice)}
+                        </strong>
+                      </span>
+                    </div>
+
+                    {lowestVsCommonSummary.belowCommonReais > 0 ? (
+                      <span className="font-mono text-xs font-bold tabular-nums text-[#10E88A]">
+                        -{lowestVsCommonSummary.belowCommonPct}% ({formatBRL(lowestVsCommonSummary.belowCommonReais)} abaixo do comum)
+                      </span>
+                    ) : (
+                      <span className="text-[#94A3B8]">
+                        Ordenado do menor para o maior preço
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Live FIPE / Retail Reference Bar (always with source + consultation date) */}
+                  {referenceInfo && (
+                    <div
+                      data-testid="reference-price-summary-bar"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D4AF37]/30 bg-[#100E08] px-4 py-2.5 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#E2E8F0]">
+                        <Info className="h-3.5 w-3.5 shrink-0 text-[#F3C969]" />
+                        {referenceInfo.referencePrice ? (
+                          <>
+                            <span>
+                              {referenceInfo.kind === "fipe"
+                                ? "Tabela FIPE ao vivo:"
+                                : "Referência de mercado (novo):"}
+                            </span>
+                            <strong className="font-mono text-sm tabular-nums text-[#F3C969]">
+                              {formatBRL(referenceInfo.referencePrice)}
+                            </strong>
+                            <span className="text-[#94A3B8]">
+                              · Fonte: <strong className="text-[#CBD5E1]">{referenceInfo.source}</strong> · Consultado em{" "}
+                              <strong className="text-[#CBD5E1]">{referenceInfo.consultedDateLabel}</strong>
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-[#CBD5E1]">
+                            <strong className="text-[#F3C969]">Referência não confirmada</strong> ·{" "}
+                            {referenceInfo.note} ({referenceInfo.consultedDateLabel})
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TWO TOP HIGHLIGHTS: Mais barato & Melhor condição para você */}
+              {visibleFeedListings.length > 0 && (
+                <TopHighlightsBanner
+                  cheapest={topHighlights.cheapest}
+                  bestCondition={topHighlights.bestCondition}
+                  referenceInfo={referenceInfo}
+                  onSelectListing={handleSelectPinAndOpenCard}
+                  onBuyListing={(it) => setActiveBuyListing(it)}
+                />
+              )}
 
               {compareListings.length > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D4AF37]/45 bg-[#12100A] px-4 py-3 text-xs">
@@ -1668,51 +2002,60 @@ export default function App() {
                 <div className="rounded-2xl border border-dashed border-white/15 bg-[#080D15] p-8 text-center">
                   <p className="font-display text-base font-semibold text-white">
                     {feedMode === "real"
-                      ? "Nenhum anúncio real carregado nesta busca ainda"
+                      ? "Nenhum anúncio real exibido neste filtro ainda"
                       : "Nenhum item de exemplo neste filtro"}
                   </p>
                   <p className="mx-auto mt-1.5 max-w-xl text-xs leading-relaxed text-[#A8B3C4]">
                     {feedMode === "real"
-                      ? "O Radar de compras e revendas PVSR nunca inventa anúncios falsos no Fluxo Real. Aperte Radar para tentar leitura pública, abra a busca oficial nos marketplaces acima e cole aqui o link ou texto dos anúncios encontrados para comparar preços, detectar golpes e usar o botão Comprar."
-                      : "Troque o filtro ou volte ao Fluxo Real para buscar anúncios verdadeiros."}
+                      ? "O Radar de compras e revendas PVSR nunca inventa preço nem foto. Aperte Radar para varrer várias páginas reais agora, ajuste os filtros acima, ou use a Extensão Chrome no seu navegador logado."
+                      : "Troque o filtro ou volte à Busca Real para buscar anúncios verdadeiros."}
                   </p>
                   <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                     <button
                       type="button"
                       onClick={() => {
                         setListFilter("todos");
+                        setConditionFilter("todas");
                         startRadarScan();
                       }}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-[#10E88A] px-4 py-2 text-xs font-semibold text-[#04110B] hover:bg-[#34F5A0]"
                     >
                       <Radar className="h-3.5 w-3.5" />
-                      Rodar Radar agora
+                      Varrer anúncios reais agora
                     </button>
                     {feedMode === "real" && (
                       <button
                         type="button"
-                        onClick={() => handleSwitchFeedMode("exemplo")}
+                        onClick={jumpToExtensionSection}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-[#D4AF37]/50 bg-[#D4AF37]/10 px-4 py-2 text-xs font-semibold text-[#F3C969] hover:bg-[#D4AF37]/20"
                       >
-                        <FlaskConical className="h-3.5 w-3.5" />
-                        Ver demonstração separada (Exemplos)
+                        <Chrome className="h-3.5 w-3.5" />
+                        Instalar Extensão Chrome (Side Panel)
                       </button>
                     )}
                   </div>
                 </div>
               ) : (
-                <div className="space-y-3.5">
-                  {visibleFeedListings.map((listing) => {
+                <div
+                  data-testid="listings-card-grid"
+                  className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+                >
+                  {visibleFeedListings.map((listing, visibleIdx) => {
                     const pinIdx = discoveredListings.findIndex((d) => d.id === listing.id);
                     return (
                       <ListingCard
                         key={listing.id}
                         listing={listing}
                         pinNumber={pinIdx >= 0 ? pinIdx + 1 : undefined}
+                        isCheapest={visibleIdx === 0 && listing.price > 0}
+                        isBestCondition={
+                          topHighlights.bestCondition?.listing.id === listing.id
+                        }
+                        referenceInfo={referenceInfo}
                         isLocked={lockedListingId === listing.id}
                         isFavorite={favorites.includes(listing.id)}
                         isCompared={compareIds.includes(listing.id)}
-                        fitsBudget={listing.price <= budget}
+                        fitsBudget={listing.totalDisclosedPrice <= budget}
                         aiQaAnswer={cardAiQaById[listing.id] || null}
                         aiQaLoading={activeCardQaId === listing.id}
                         onAskAiAboutListing={handleAskAiAboutListing}
@@ -1776,6 +2119,9 @@ export default function App() {
               }}
               onPushHistory={pushHistory}
             />
+
+            {/* Chrome Extension Side Panel Section & ZIP Download */}
+            <ExtensionSection />
           </>
         )}
 
@@ -1786,7 +2132,7 @@ export default function App() {
             selectedCategory={selectedCategory}
             activeCity={city}
             listings={
-              feedMode === "real" && enrichedListings.length > 0
+              feedMode === "real"
                 ? enrichedListings
                 : enrichListings(
                     EXAMPLE_LISTINGS.filter((i) => i.category === selectedCategory),
@@ -1865,15 +2211,30 @@ export default function App() {
         />
       )}
 
-      {/* Clean Minimal Footer */}
+      {/* Clean Minimal Footer + Isolated Secondary Example Disclosure */}
       <footer className="mt-10 border-t border-white/8 bg-[#05070B]">
-        <div className="mx-auto flex max-w-[1320px] flex-col gap-2 px-4 py-6 text-xs text-[#64748B] sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <div className="mx-auto flex max-w-[1320px] flex-col gap-3 px-4 py-6 text-xs text-[#64748B] sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <p>
-            <strong className="text-[#CBD5E1]">Radar de compras e revendas PVSR</strong> · Varredura assistida e gestão de revendas.
+            <strong className="text-[#CBD5E1]">Radar de compras e revendas PVSR</strong> · Varredura real assistida e gestão de revendas.
           </p>
-          <p>
-            Nunca pedimos senhas nem automatizamos pagamentos. Estimativas não garantem lucro.
-          </p>
+          <div className="flex flex-wrap items-center gap-4">
+            <p>
+              Nunca pedimos senhas nem automatizamos pagamentos. Estimativas não garantem lucro.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("analisar");
+                handleSwitchFeedMode(feedMode === "exemplo" ? "real" : "exemplo");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              className="text-[11px] text-[#64748B] underline underline-offset-4 hover:text-[#CBD5E1]"
+            >
+              {feedMode === "exemplo"
+                ? "Voltar à Busca Real"
+                : "Modo demonstração isolado (exemplos)"}
+            </button>
+          </div>
         </div>
       </footer>
     </div>

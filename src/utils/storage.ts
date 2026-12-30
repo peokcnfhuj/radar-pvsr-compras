@@ -4,17 +4,12 @@ import type {
   MonitorAlertRule,
   RadarListing,
 } from "../types/radar";
-import {
-  INITIAL_HISTORY,
-  INITIAL_INVENTORY_EXAMPLES,
-  INITIAL_MONITOR_RULES,
-} from "../data/exampleCatalog";
 
 const KEYS = {
-  inventory: "radar_pvsr_inventory_v1",
-  favorites: "radar_pvsr_favorites_v1",
-  history: "radar_pvsr_history_v1",
-  alerts: "radar_pvsr_alerts_v1",
+  inventory: "radar_pvsr_inventory_v2",
+  favorites: "radar_pvsr_favorites_v2",
+  history: "radar_pvsr_history_v2",
+  alerts: "radar_pvsr_alerts_v2",
   realListings: "radar_pvsr_real_listings_v1",
 } as const;
 
@@ -39,7 +34,7 @@ function safeSave<T>(key: string, value: T): void {
 }
 
 export function loadInventory(): InventoryItem[] {
-  return safeLoad<InventoryItem[]>(KEYS.inventory, INITIAL_INVENTORY_EXAMPLES);
+  return safeLoad<InventoryItem[]>(KEYS.inventory, []);
 }
 
 export function saveInventory(items: InventoryItem[]): void {
@@ -47,7 +42,7 @@ export function saveInventory(items: InventoryItem[]): void {
 }
 
 export function loadFavorites(): string[] {
-  return safeLoad<string[]>(KEYS.favorites, ["ex-cel-1"]);
+  return safeLoad<string[]>(KEYS.favorites, []);
 }
 
 export function saveFavorites(ids: string[]): void {
@@ -55,7 +50,7 @@ export function saveFavorites(ids: string[]): void {
 }
 
 export function loadHistory(): HistoryEntry[] {
-  return safeLoad<HistoryEntry[]>(KEYS.history, INITIAL_HISTORY);
+  return safeLoad<HistoryEntry[]>(KEYS.history, []);
 }
 
 export function saveHistory(entries: HistoryEntry[]): void {
@@ -63,7 +58,7 @@ export function saveHistory(entries: HistoryEntry[]): void {
 }
 
 export function loadAlertRules(): MonitorAlertRule[] {
-  return safeLoad<MonitorAlertRule[]>(KEYS.alerts, INITIAL_MONITOR_RULES);
+  return safeLoad<MonitorAlertRule[]>(KEYS.alerts, []);
 }
 
 export function saveAlertRules(rules: MonitorAlertRule[]): void {

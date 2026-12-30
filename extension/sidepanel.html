@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Radar de compras e revendas PVSR</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <header class="pvsr-header">
+      <div class="pvsr-brand-row">
+        <div class="pvsr-logo-badge" aria-hidden="true">◉</div>
+        <div class="pvsr-brand-text">
+          <h1>Radar de compras e revendas PVSR</h1>
+          <p class="pvsr-subtitle">Painel lateral real · Sem senha · Sem ler mensagens · Sem compra automática</p>
+        </div>
+        <button id="btnToggleSettings" class="pvsr-icon-btn" type="button" title="Configurar URL do site PVSR">⚙</button>
+      </div>
+
+      <section id="settingsPanel" class="pvsr-settings hidden">
+        <label for="inputApiBase" class="pvsr-label">URL do site PVSR (para IA e FIPE/referência ao vivo)</label>
+        <div class="pvsr-settings-row">
+          <input
+            id="inputApiBase"
+            type="url"
+            placeholder="https://seu-radar-pvsr.vercel.app"
+            autocomplete="off"
+          />
+          <button id="btnSaveSettings" type="button" class="pvsr-btn-gold">Salvar</button>
+        </div>
+        <p class="pvsr-help">
+          Opcional: sem URL, a leitura dos anúncios da aba, deduplicação, menor preço, alertas de golpe e lucro funcionam 100% local.
+        </p>
+      </section>
+    </header>
+
+    <!-- Banner fixo IA TRABALHANDO / Varredura ao vivo -->
+    <div id="aiBanner" class="pvsr-ai-banner hidden" role="status" aria-live="polite">
+      <div class="pvsr-ai-banner-top">
+        <div class="pvsr-ai-status">
+          <span id="aiPulse" class="pvsr-pulse"></span>
+          <strong id="aiBannerTitle">IA TRABALHANDO</strong>
+          <span id="aiBannerTimer" class="pvsr-timer">0s</span>
+        </div>
+        <button id="btnCancelWork" type="button" class="pvsr-btn-cancel">Cancelar</button>
+      </div>
+      <div id="aiBannerStage" class="pvsr-ai-stage">Preparando...</div>
+      <div class="pvsr-progress-track">
+        <div id="aiProgressBar" class="pvsr-progress-bar"></div>
+      </div>
+      <div id="aiReassurance" class="pvsr-reassurance hidden"></div>
+    </div>
+
+    <main class="pvsr-main">
+      <!-- Ações de Varredura da Aba Aberta -->
+      <section class="pvsr-card">
+        <div class="pvsr-section-title">Varredura da aba aberta (sua conta já logada)</div>
+        <div class="pvsr-action-grid">
+          <button id="btnScanNow" type="button" class="pvsr-btn-emerald">Varrer página atual</button>
+          <button id="btnScanScroll" type="button" class="pvsr-btn-gold">Varrer + rolar mais</button>
+          <button id="btnStopScan" type="button" class="pvsr-btn-danger hidden">Parar</button>
+          <button id="btnClearList" type="button" class="pvsr-btn-ghost">Limpar</button>
+        </div>
+        <div id="scanNotice" class="pvsr-notice">
+          Abra Facebook Marketplace, Mercado Livre, OLX, Shopee ou AliExpress e clique em <strong>Varrer página atual</strong>.
+        </div>
+      </section>
+
+      <!-- Busca livre com IA -->
+      <section class="pvsr-card">
+        <label for="inputAiSearch" class="pvsr-section-title">Busca livre com IA nos anúncios lidos</label>
+        <div class="pvsr-search-row">
+          <input
+            id="inputAiSearch"
+            type="text"
+            placeholder="Ex.: iphone 13 ate 2500 sem golpe pra revender"
+          />
+          <button id="btnAiSearch" type="button" class="pvsr-btn-emerald">Analisar</button>
+        </div>
+        <div id="aiSearchSummary" class="pvsr-ai-result hidden"></div>
+      </section>
+
+      <!-- Filtros -->
+      <section class="pvsr-card pvsr-filters">
+        <div class="pvsr-filter-item">
+          <label for="inputMaxBudget" class="pvsr-label">Caixa máx. (R$)</label>
+          <input id="inputMaxBudget" type="number" min="0" step="50" placeholder="Sem teto" />
+        </div>
+        <div class="pvsr-filter-item">
+          <label for="selectCondition" class="pvsr-label">Condição</label>
+          <select id="selectCondition">
+            <option value="Todas">Todas</option>
+            <option value="Novo">Novo</option>
+            <option value="Usado">Usado / Seminovo</option>
+          </select>
+        </div>
+        <label class="pvsr-check-row">
+          <input id="checkNoHighRisk" type="checkbox" />
+          <span>Sem risco alto</span>
+        </label>
+      </section>
+
+      <!-- Resumo de Varredura + FIPE / Referência -->
+      <section id="summaryStrip" class="pvsr-summary hidden">
+        <div id="summaryCounts" class="pvsr-summary-counts"></div>
+        <div id="summaryReference" class="pvsr-summary-ref"></div>
+      </section>
+
+      <!-- Dois Destaques no Topo -->
+      <section id="highlightsContainer" class="pvsr-highlights hidden"></section>
+
+      <!-- Painel Comparar 2 anúncios -->
+      <section id="comparePanel" class="pvsr-card hidden"></section>
+
+      <!-- Lista de Anúncios Reais (Menor Preço Primeiro) -->
+      <section id="listingsContainer" class="pvsr-list"></section>
+    </main>
+
+    <script src="sidepanel.js"></script>
+  </body>
+</html>

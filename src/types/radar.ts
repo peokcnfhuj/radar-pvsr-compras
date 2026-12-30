@@ -13,7 +13,8 @@ export type MarketplaceId =
   | "Mercado Livre"
   | "Shopee"
   | "OLX"
-  | "AliExpress";
+  | "AliExpress"
+  | "Lojas BR";
 
 export type RiskLevel = "Baixo" | "Moderado" | "Alto" | "Crítico";
 
@@ -22,6 +23,10 @@ export type InventoryStatus = "Comprado" | "Em reparo" | "Anunciado" | "Vendido"
 export type ActiveTab = "analisar" | "cidades" | "dashboard" | "historico";
 
 export type DataFeedMode = "real" | "exemplo";
+
+export type ListingCondition = "Novo" | "Seminovo" | "Usado" | "Recondicionado";
+
+export type ConditionFilter = "todas" | "novo" | "usado";
 
 export type MarketplaceScanState =
   | "idle"
@@ -34,8 +39,39 @@ export interface MarketplaceScanStatus {
   marketplace: MarketplaceId;
   state: MarketplaceScanState;
   foundCount: number;
+  rawScannedCount?: number;
+  pagesScanned?: number;
+  httpStatus?: number;
+  errorDetail?: string;
   searchUrl: string;
   message: string;
+}
+
+export interface ProductReferenceInfo {
+  kind: "fipe" | "retail_new" | "unconfirmed";
+  referencePrice: number | null;
+  minPrice?: number | null;
+  maxPrice?: number | null;
+  sampleCount?: number;
+  label: string;
+  source: string;
+  consultedAt: string;
+  consultedDateLabel: string;
+  fipeCode?: string;
+  referenceMonth?: string;
+  note: string;
+}
+
+export interface ScanSummaryInfo {
+  query: string;
+  city: string;
+  totalScannedRaw: number;
+  totalAfterDedupe: number;
+  totalReturned: number;
+  totalPagesScanned: number;
+  sourcesWithResults: string[];
+  cached: boolean;
+  scannedAt: string;
 }
 
 export interface RadarListing {
@@ -43,13 +79,20 @@ export interface RadarListing {
   title: string;
   category: CategoryId;
   marketplace: MarketplaceId;
+  merchantName?: string;
   city: string;
   distanceKm: number;
   price: number;
+  shippingCost?: number | null;
+  freeShipping?: boolean;
+  installmentsText?: string;
+  warrantyOrInvoice?: boolean;
   description: string;
   photoUrl?: string;
   originalUrl?: string;
+  condition?: ListingCondition;
   sellerName?: string;
+  sellerReputationText?: string;
   sellerAccountAgeDays: number;
   sellerCompletedSales: number;
   hasSuspiciousPhotoText?: boolean;
@@ -110,12 +153,31 @@ export interface MarginResult {
   suggestedTargetPrice: number;
 }
 
+export interface ConditionPeerStats {
+  groupLabel: string;
+  median: number;
+  min: number;
+  max: number;
+  count: number;
+}
+
 export interface EnrichedListing extends RadarListing {
+  detectedCondition: ListingCondition | null;
+  totalDisclosedPrice: number;
   discountVsMedianPct: number;
   isOpportunity: boolean;
   scam: ScamAnalysis;
   defectsAndFinancing: DefectAndFinancingAnalysis;
   estimatedResale: MarginResult;
+  conditionPeerStats: ConditionPeerStats;
+}
+
+export interface TopHighlightPick {
+  listing: EnrichedListing;
+  badge: "Mais barato" | "Melhor condição para você";
+  totalPrice: number;
+  reasonLine: string;
+  score: number;
 }
 
 export interface RadarBriefing {

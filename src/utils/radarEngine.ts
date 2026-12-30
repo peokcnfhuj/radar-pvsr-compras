@@ -1,18 +1,22 @@
 import type {
   CategoryId,
+  ConditionPeerStats,
   DataFeedMode,
   DefectAndFinancingAnalysis,
   EnrichedListing,
   InventoryItem,
+  ListingCondition,
   MarginInput,
   MarginResult,
   MarketplaceId,
   MarketplaceScanStatus,
   PriceStats,
+  ProductReferenceInfo,
   RadarBriefing,
   RadarListing,
   RiskLevel,
   ScamAnalysis,
+  TopHighlightPick,
 } from "../types/radar";
 
 export const ALL_CATEGORIES: CategoryId[] = [
@@ -44,6 +48,7 @@ export const MARKETPLACE_FEE_PRESETS: Record<
   "Mercado Livre": { feePct: 12, fixedFee: 6, label: "Mercado Livre Clássico (~12% + R$ 6)" },
   Shopee: { feePct: 14, fixedFee: 4, label: "Shopee Padrão (~14% + R$ 4)" },
   AliExpress: { feePct: 8, fixedFee: 0, label: "AliExpress (~8%)" },
+  "Lojas BR": { feePct: 10, fixedFee: 0, label: "Lojas BR / Revenda (~10%)" },
 };
 
 const VALID_UFS = new Set([
@@ -108,6 +113,301 @@ export function calculateDiscountVsMedian(price: number, median: number): number
     return 0;
   }
   return Math.round(((median - price) / median) * 100);
+}
+
+/**
+ * Detects disclosed item condition from explicit API metadata or ad text.
+ * Never invents a condition when it is not explicitly stated.
+ */
+export function detectListingCondition(
+  title: string,
+  description: string,
+  explicitCondition?: string | null,
+): ListingCondition | null {
+  const explicit = (explicitCondition || "").trim().toLowerCase();
+  if (explicit === "new" || explicit === "novo" || explicit === "newcondition") return "Novo";
+  if (explicit === "used" || explicit === "usado" || explicit === "usedcondition") return "Usado";
+  if (explicit === "refurbished" || explicit === "recondicionado") return "Recondicionado";
+  if (explicit === "seminovo") return "Seminovo";
+
+  const combined = `${title} ${description}`;
+  if (/\b(recondicionad[oa]|refurbished|vitrine)\b/i.test(combined)) {
+    return "Recondicionado";
+  }
+  if (/\b(seminov[oa]|pouco\s+usad[oa]|quase\s+nov[oa]|excelente\s+estado)\b/i.test(combined)) {
+    return "Seminovo";
+  }
+  if (
+    /\b(nov[oa]\s+lacrad[oa]|lacrad[oa]|nov[oa]\s+na\s+caixa|produto\s+novo|original\s+novo|zero\s+km)\b/i.test(
+      combined,
+    ) ||
+    /\bnova\b/i.test(title) ||
+    /\bnovo\b/i.test(title)
+  ) {
+    return "Novo";
+  }
+  if (
+    /\b(usad[oa]|segundo\s+dono|marcas\s+de\s+uso|meses\s+de\s+uso|tela\s+trincada|bateria\s+\d+%)\b/i.test(
+      combined,
+    )
+  ) {
+    return "Usado";
+  }
+  return null;
+}
+
+/**
+ * Upgrades Mercado Livre low-res thumbnail URLs (-I.jpg) to crisp product photos (-O.jpg)
+ * over HTTPS while keeping non-ML URLs untouched.
+ */
+export function upgradeMercadoLivrePhotoUrl(url?: string): string | undefined {
+  if (!url) return undefined;
+  const trimmed = url.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return undefined;
+  const httpsUrl = trimmed.replace(/^http:\/\//i, "https://");
+  if (/mlstatic\.com/i.test(httpsUrl)) {
+    return httpsUrl.replace(/-I\.(jpg|jpeg|webp)$/i, "-O.$1");
+  }
+  return httpsUrl;
+}
+
+export function getDisclosedTotalPrice(listing: Pick<RadarListing, "price" | "shippingCost">): number {
+  const base = Number.isFinite(listing.price) && listing.price > 0 ? listing.price : 0;
+  const ship =
+    typeof listing.shippingCost === "number" && Number.isFinite(listing.shippingCost) && listing.shippingCost > 0
+      ? listing.shippingCost
+      : 0;
+  return Math.round(base + ship);
+}
+
+/**
+ * Mandatory default sort: lowest valid total price (price + disclosed shipping) ALWAYS first at the top.
+ * Tie-breaks by lower scam score, then higher estimated resale profit.
+ */
+export function sortListingsLowestPriceFirst<
+  T extends Pick<EnrichedListing, "id" | "price" | "scam" | "estimatedResale"> & {
+    totalDisclosedPrice?: number;
+  },
+>(listings: T[]): T[] {
+  return [...listings].sort((a, b) => {
+    const aTotal = a.totalDisclosedPrice && a.totalDisclosedPrice > 0 ? a.totalDisclosedPrice : a.price;
+    const bTotal = b.totalDisclosedPrice && b.totalDisclosedPrice > 0 ? b.totalDisclosedPrice : b.price;
+    const aValid = Number.isFinite(aTotal) && aTotal > 0;
+    const bValid = Number.isFinite(bTotal) && bTotal > 0;
+    if (aValid && !bValid) return -1;
+    if (!aValid && bValid) return 1;
+    if (aTotal !== bTotal) return aTotal - bTotal;
+    if (a.scam.score !== b.scam.score) return a.scam.score - b.scam.score;
+    return b.estimatedResale.netProfit - a.estimatedResale.netProfit;
+  });
+}
+
+export interface LowestVsCommonSummary {
+  count: number;
+  cheapestId: string | null;
+  lowestPrice: number;
+  commonPrice: number;
+  averagePrice: number;
+  belowCommonReais: number;
+  belowCommonPct: number;
+}
+
+export function calculateLowestVsCommonSummary(
+  sortedListings: EnrichedListing[],
+  stats: PriceStats,
+): LowestVsCommonSummary {
+  if (sortedListings.length === 0) {
+    return {
+      count: 0,
+      cheapestId: null,
+      lowestPrice: 0,
+      commonPrice: 0,
+      averagePrice: 0,
+      belowCommonReais: 0,
+      belowCommonPct: 0,
+    };
+  }
+  const cheapest = sortedListings[0];
+  const lowestPrice = cheapest.totalDisclosedPrice || cheapest.price;
+  const commonPrice = stats.median > 0 ? stats.median : lowestPrice;
+  const averagePrice = stats.average > 0 ? stats.average : lowestPrice;
+  const belowCommonReais = Math.max(0, Math.round(commonPrice - lowestPrice));
+  const belowCommonPct =
+    commonPrice > 0 ? Math.max(0, Math.round(((commonPrice - lowestPrice) / commonPrice) * 100)) : 0;
+
+  return {
+    count: sortedListings.length,
+    cheapestId: cheapest.id,
+    lowestPrice,
+    commonPrice,
+    averagePrice,
+    belowCommonReais,
+    belowCommonPct,
+  };
+}
+
+/**
+ * Picks the two mandatory top highlights from the current real/filtered listings:
+ * 1) "Mais barato": lowest total disclosed price (price + disclosed shipping).
+ * 2) "Melhor condição para você": best overall balance of disclosed price, condition,
+ *    low scam risk, seller trust (when disclosed), distance, installments/warranty (when disclosed),
+ *    lack of defects/financing flags, and estimated resale profit.
+ * Every 1-line explanation cites ONLY real disclosed facts — never invented data.
+ */
+export function pickTwoTopHighlights(
+  listings: EnrichedListing[],
+  referenceInfo?: ProductReferenceInfo | null,
+): {
+  cheapest: TopHighlightPick | null;
+  bestCondition: TopHighlightPick | null;
+} {
+  const valid = listings.filter((l) => Number.isFinite(l.price) && l.price > 0);
+  if (valid.length === 0) {
+    return { cheapest: null, bestCondition: null };
+  }
+
+  const sortedByTotal = sortListingsLowestPriceFirst(valid);
+  const cheapestItem = sortedByTotal[0];
+  const cheapestTotal = cheapestItem.totalDisclosedPrice || cheapestItem.price;
+
+  const cheapReasons: string[] = [];
+  if (cheapestItem.freeShipping) {
+    cheapReasons.push("frete grátis divulgado");
+  } else if (typeof cheapestItem.shippingCost === "number" && cheapestItem.shippingCost > 0) {
+    cheapReasons.push(`já somando frete divulgado de ${formatBRL(cheapestItem.shippingCost)}`);
+  } else {
+    cheapReasons.push("menor preço total divulgado da busca");
+  }
+
+  const refPrice = cheapestItem.fipeReference?.value || referenceInfo?.referencePrice || null;
+  if (refPrice && refPrice > 0 && cheapestTotal < refPrice) {
+    const pctRef = Math.round(((refPrice - cheapestTotal) / refPrice) * 100);
+    cheapReasons.push(`${pctRef}% abaixo da ${referenceInfo?.kind === "fipe" ? "FIPE" : "referência novo"}`);
+  } else if (cheapestItem.conditionPeerStats.count >= 2 && cheapestItem.conditionPeerStats.median > cheapestTotal) {
+    const pctPeer = Math.round(
+      ((cheapestItem.conditionPeerStats.median - cheapestTotal) / cheapestItem.conditionPeerStats.median) * 100,
+    );
+    if (pctPeer > 0) {
+      cheapReasons.push(`${pctPeer}% abaixo da mediana (${cheapestItem.conditionPeerStats.groupLabel})`);
+    }
+  }
+  if (cheapestItem.scam.level === "Alto" || cheapestItem.scam.level === "Crítico") {
+    cheapReasons.push(`atenção: risco ${cheapestItem.scam.level}`);
+  }
+
+  const cheapest: TopHighlightPick = {
+    listing: cheapestItem,
+    badge: "Mais barato",
+    totalPrice: cheapestTotal,
+    reasonLine: `Venceu pelo menor total (${formatBRL(cheapestTotal)}): ${cheapReasons.join(" · ")}.`,
+    score: 100,
+  };
+
+  // Score every listing for "Melhor condição para você"
+  const minTotal = sortedByTotal[0].totalDisclosedPrice || sortedByTotal[0].price;
+  const maxTotal =
+    sortedByTotal[sortedByTotal.length - 1].totalDisclosedPrice ||
+    sortedByTotal[sortedByTotal.length - 1].price;
+  const priceSpan = Math.max(1, maxTotal - minTotal);
+
+  const scored = valid.map((item) => {
+    const total = item.totalDisclosedPrice || item.price;
+    const reasons: string[] = [];
+    let score = 0;
+
+    // 1. Price competitiveness (0..32 pts)
+    const priceNorm = 1 - (total - minTotal) / priceSpan;
+    score += priceNorm * 32;
+
+    // 2. Scam safety (critical penalty if Alto/Crítico; +24 pts if Baixo)
+    if (item.scam.level === "Baixo") {
+      score += 24;
+      reasons.push("risco baixo");
+    } else if (item.scam.level === "Moderado") {
+      score += 10;
+    } else if (item.scam.level === "Alto") {
+      score -= 28;
+    } else {
+      score -= 55;
+    }
+
+    // 3. Disclosed condition (+14 Novo, +10 Seminovo, +4 Usado, +6 Recondicionado)
+    if (item.detectedCondition === "Novo") {
+      score += 14;
+      reasons.push("produto novo");
+    } else if (item.detectedCondition === "Seminovo") {
+      score += 10;
+      reasons.push("seminovo");
+    } else if (item.detectedCondition === "Recondicionado") {
+      score += 5;
+    } else if (item.detectedCondition === "Usado") {
+      score += 4;
+    }
+
+    // 4. Defects & financing signals
+    if (item.defectsAndFinancing.defects.length === 0 && item.defectsAndFinancing.financingFlags.length === 0) {
+      score += 10;
+      reasons.push("sem sinais de defeito");
+    } else {
+      score -= item.defectsAndFinancing.defects.length * 12;
+      score -= item.defectsAndFinancing.financingFlags.length * 10;
+    }
+
+    // 5. Seller reputation / warranty / installments / free shipping (ONLY when disclosed)
+    if (item.sellerReputationText) {
+      score += 8;
+      reasons.push(item.sellerReputationText);
+    }
+    if (item.warrantyOrInvoice) {
+      score += 6;
+      reasons.push("nota/garantia divulgada");
+    }
+    if (item.installmentsText) {
+      score += 4;
+      reasons.push(item.installmentsText);
+    }
+    if (item.freeShipping) {
+      score += 5;
+      reasons.push("frete grátis");
+    }
+
+    // 6. Distance proximity (up to +5 pts)
+    if (Number.isFinite(item.distanceKm) && item.distanceKm <= 35) {
+      score += 5;
+    } else if (Number.isFinite(item.distanceKm) && item.distanceKm <= 80) {
+      score += 2;
+    }
+
+    // 7. Estimated resale profit (up to +12 pts)
+    if (item.estimatedResale.netProfit > 0) {
+      score += Math.min(12, item.estimatedResale.netProfit / 45);
+      reasons.push(`lucro est. ${formatBRL(item.estimatedResale.netProfit)}`);
+    }
+
+    return { item, total, score: Math.round(score), reasons };
+  });
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.total - b.total;
+  });
+
+  const bestWinner = scored[0];
+  const topReasons = bestWinner.reasons.slice(0, 4);
+  const bestReasonLine =
+    topReasons.length > 0
+      ? `Melhor equilíbrio por ${formatBRL(bestWinner.total)}: ${topReasons.join(" · ")}.`
+      : `Melhor conjunto geral de preço (${formatBRL(bestWinner.total)}) e segurança divulgados.`;
+
+  const bestCondition: TopHighlightPick = {
+    listing: bestWinner.item,
+    badge: "Melhor condição para você",
+    totalPrice: bestWinner.total,
+    reasonLine: bestReasonLine,
+    score: bestWinner.score,
+  };
+
+  return { cheapest, bestCondition };
 }
 
 const DEFECT_PATTERNS: Array<{ regex: RegExp; label: string; repairEstimate: number }> = [
@@ -322,12 +622,57 @@ export function enrichListings(listings: RadarListing[]): {
       ? Math.round((stats.median + stats.max) / 2)
       : Math.round(stats.median * 1.12);
 
-  const items: EnrichedListing[] = listings.map((listing) => {
-    const benchmark = listing.fipeReference?.value || stats.median || listing.price;
-    const discountVsMedianPct = calculateDiscountVsMedian(listing.price, benchmark);
+  // Pre-detect condition for every listing so we can calculate peer medians ("vendido do mesmo jeito")
+  const prelimConditions = listings.map((l) =>
+    detectListingCondition(l.title, l.description, l.condition),
+  );
+
+  const conditionGroupKey = (cond: ListingCondition | null): "novo" | "usado" | "geral" => {
+    if (cond === "Novo") return "novo";
+    if (cond === "Usado" || cond === "Seminovo" || cond === "Recondicionado") return "usado";
+    return "geral";
+  };
+
+  const groupPrices: Record<"novo" | "usado" | "geral", number[]> = {
+    novo: [],
+    usado: [],
+    geral: [],
+  };
+  listings.forEach((l, idx) => {
+    if (Number.isFinite(l.price) && l.price > 0) {
+      const k = conditionGroupKey(prelimConditions[idx]);
+      groupPrices[k].push(l.price);
+    }
+  });
+  const groupStatsMap: Record<"novo" | "usado" | "geral", PriceStats> = {
+    novo: calculatePriceStats(groupPrices.novo),
+    usado: calculatePriceStats(groupPrices.usado),
+    geral: calculatePriceStats(groupPrices.geral),
+  };
+
+  const items: EnrichedListing[] = listings.map((listing, idx) => {
+    const detectedCondition = prelimConditions[idx];
+    const gKey = conditionGroupKey(detectedCondition);
+    const peerBase = groupStatsMap[gKey].count >= 2 ? groupStatsMap[gKey] : stats;
+    const conditionPeerStats: ConditionPeerStats = {
+      groupLabel:
+        gKey === "novo" && groupStatsMap.novo.count >= 2
+          ? "Novos iguais"
+          : gKey === "usado" && groupStatsMap.usado.count >= 2
+            ? "Usados/Seminovos iguais"
+            : "Anúncios reais da busca",
+      median: peerBase.median,
+      min: peerBase.min,
+      max: peerBase.max,
+      count: peerBase.count,
+    };
+
+    const totalDisclosedPrice = getDisclosedTotalPrice(listing);
+    const benchmark = listing.fipeReference?.value || conditionPeerStats.median || stats.median || listing.price;
+    const discountVsMedianPct = calculateDiscountVsMedian(totalDisclosedPrice, benchmark);
     const scam = analyzeScamRisk({
       price: listing.price,
-      referenceMedian: stats.median,
+      referenceMedian: conditionPeerStats.median || stats.median,
       title: listing.title,
       description: listing.description,
       sellerAccountAgeDays: listing.sellerAccountAgeDays,
@@ -341,14 +686,25 @@ export function enrichListings(listings: RadarListing[]): {
       listing.category,
     );
 
+    // Anchor estimated resale strictly to FIPE or same-condition peer median (never inflate using high-tier new outliers)
     const targetResalePrice = listing.fipeReference?.value
       ? Math.round(listing.fipeReference.value * 0.96)
-      : Math.max(resaleCeiling, Math.round(benchmark * 1.04));
+      : Math.max(
+          Math.round(benchmark),
+          Math.round(totalDisclosedPrice * 1.08),
+        );
 
     const resaleFeePct = listing.category === "Veículos" ? 0 : 4;
     const estimatedResale = calculateResaleMargin({
       purchasePrice: listing.price,
-      purchaseShipping: listing.marketplace === "AliExpress" ? 45 : 20,
+      purchaseShipping:
+        listing.freeShipping
+          ? 0
+          : typeof listing.shippingCost === "number" && listing.shippingCost >= 0
+            ? listing.shippingCost
+            : listing.marketplace === "AliExpress"
+              ? 45
+              : 20,
       repairCost: defectsAndFinancing.estimatedRepairCost,
       otherCosts: 0,
       resalePrice: targetResalePrice,
@@ -364,11 +720,14 @@ export function enrichListings(listings: RadarListing[]): {
 
     return {
       ...listing,
+      detectedCondition,
+      totalDisclosedPrice,
       discountVsMedianPct,
       isOpportunity,
       scam,
       defectsAndFinancing,
       estimatedResale,
+      conditionPeerStats,
     };
   });
 
@@ -480,6 +839,7 @@ export function buildMarketplaceSearchUrls(
     "Facebook Marketplace": `https://www.facebook.com/marketplace/search/?query=${qEnc}${priceParamFB}`,
     Shopee: `https://shopee.com.br/search?keyword=${qEnc}${priceParamShopee}`,
     AliExpress: `https://pt.aliexpress.com/w/wholesale-${qSlug}.html${priceParamAli}`,
+    "Lojas BR": `https://www.buscape.com.br/search?q=${qEnc}`,
   };
 }
 

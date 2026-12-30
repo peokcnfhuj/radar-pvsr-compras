@@ -5,13 +5,17 @@ import {
   buildMarketplaceSearchUrls,
   calculateDiscountVsMedian,
   calculateInventorySummary,
+  calculateLowestVsCommonSummary,
   calculatePriceStats,
   calculateResaleMargin,
   detectDefectsAndFinancing,
+  detectListingCondition,
   enrichListings,
   extractStateUf,
   generateRadarBriefing,
   parsePastedAdText,
+  sortListingsLowestPriceFirst,
+  upgradeMercadoLivrePhotoUrl,
 } from "./radarEngine";
 
 test("calculatePriceStats computes average, median (odd and even), min, max", () => {
@@ -260,3 +264,177 @@ test("calculateInventorySummary computes realized profit and active stock value 
   assert.equal(summary.counts.Vendido, 1);
   assert.equal(summary.counts["Em reparo"], 1);
 });
+
+test("sortListingsLowestPriceFirst always puts lowest valid price first and ties by lower risk", () => {
+  const sorted = sortListingsLowestPriceFirst([
+    { id: "high", price: 2600, scam: { score: 0, level: "Baixo", reasons: [] }, estimatedResale: { netProfit: 100 } as never },
+    { id: "tie-risky", price: 1500, scam: { score: 50, level: "Alto", reasons: [] }, estimatedResale: { netProfit: 500 } as never },
+    { id: "tie-safe", price: 1500, scam: { score: 10, level: "Baixo", reasons: [] }, estimatedResale: { netProfit: 400 } as never },
+    { id: "lowest", price: 1190, scam: { score: 75, level: "Crítico", reasons: [] }, estimatedResale: { netProfit: 800 } as never },
+  ]);
+
+  assert.deepEqual(
+    sorted.map((s) => s.id),
+    ["lowest", "tie-safe", "tie-risky", "high"],
+  );
+});
+
+test("calculateLowestVsCommonSummary computes savings below common median price", () => {
+  const { stats, items } = enrichListings([
+    {
+      id: "a",
+      title: "iPhone 13 128GB usado",
+      category: "Celulares",
+      marketplace: "OLX",
+      city: "São Paulo - SP",
+      distanceKm: 5,
+      price: 1800,
+      description: "Usado em bom estado.",
+      sellerAccountAgeDays: 500,
+      sellerCompletedSales: 10,
+      isExample: false,
+      sourceLabel: "Real",
+      radarAngleDeg: 20,
+      radarRadiusPct: 30,
+      postedLabel: "Agora",
+    },
+    {
+      id: "b",
+      title: "iPhone 13 128GB seminovo",
+      category: "Celulares",
+      marketplace: "Mercado Livre",
+      city: "São Paulo - SP",
+      distanceKm: 15,
+      price: 2500,
+      description: "Seminovo completo.",
+      sellerAccountAgeDays: 500,
+      sellerCompletedSales: 40,
+      isExample: false,
+      sourceLabel: "Real",
+      radarAngleDeg: 90,
+      radarRadiusPct: 50,
+      postedLabel: "Agora",
+    },
+    {
+      id: "c",
+      title: "iPhone 13 128GB novo lacrado",
+      category: "Celulares",
+      marketplace: "Shopee",
+      city: "São Paulo - SP",
+      distanceKm: 25,
+      price: 2700,
+      description: "Novo na caixa.",
+      sellerAccountAgeDays: 500,
+      sellerCompletedSales: 90,
+      isExample: false,
+      sourceLabel: "Real",
+      radarAngleDeg: 180,
+      radarRadiusPct: 70,
+      postedLabel: "Agora",
+    },
+  ]);
+
+  const sorted = sortListingsLowestPriceFirst(items);
+  const summary = calculateLowestVsCommonSummary(sorted, stats);
+  assert.equal(summary.cheapestId, "a");
+  assert.equal(summary.lowestPrice, 1800);
+  assert.equal(summary.commonPrice, 2500);
+  assert.equal(summary.belowCommonReais, 700);
+  assert.equal(summary.belowCommonPct, 28);
+});
+
+test("detectListingCondition only returns condition when explicitly stated", () => {
+  assert.equal(detectListingCondition("PS5 Slim", "Novo lacrado com nota fiscal"), "Novo");
+  assert.equal(detectListingCondition("iPhone 13", "Seminovo revisado"), "Seminovo");
+  assert.equal(detectListingCondition("iPhone 13", "Aparelho usado com bateria 86%"), "Usado");
+  assert.equal(detectListingCondition("iPhone 13", "Unidade recondicionada"), "Recondicionado");
+  assert.equal(detectListingCondition("Mesa de jantar", "Madeira maciça 6 lugares"), null);
+});
+
+test("upgradeMercadoLivrePhotoUrl upgrades -I.jpg thumbnails to crisp HTTPS -O.jpg", () => {
+  assert.equal(
+    upgradeMercadoLivrePhotoUrl("http://http2.mlstatic.com/D_123456-MLB999-I.jpg"),
+    "https://http2.mlstatic.com/D_123456-MLB999-O.jpg",
+  );
+  assert.equal(
+    upgradeMercadoLivrePhotoUrl("https://cdn.example.com/photo.jpg"),
+    "https://cdn.example.com/photo.jpg",
+  );
+  assert.equal(upgradeMercadoLivrePhotoUrl("not-a-url"), undefined);
+});
+
+test("pickTwoTopHighlights separates Mais barato from Melhor condição para você and enriches conditionPeerStats", async () => {
+  const { pickTwoTopHighlights } = await import("./radarEngine");
+  const { items } = enrichListings([
+    {
+      id: "cheap-risky",
+      title: "iPhone 13 128GB usado tela trincada",
+      category: "Celulares",
+      marketplace: "OLX",
+      city: "São Paulo - SP",
+      distanceKm: 15,
+      price: 1550,
+      description: "Usado com tela trincada, chama no WhatsApp e manda pix adiantado.",
+      sellerAccountAgeDays: 4,
+      sellerCompletedSales: 0,
+      isExample: false,
+      sourceLabel: "Real",
+      radarAngleDeg: 10,
+      radarRadiusPct: 30,
+      postedLabel: "Agora",
+    },
+    {
+      id: "balanced-winner",
+      title: "iPhone 13 128GB novo lacrado com nota fiscal",
+      category: "Celulares",
+      marketplace: "Lojas BR",
+      merchantName: "Amazon",
+      city: "São Paulo - SP",
+      distanceKm: 8,
+      price: 2599,
+      freeShipping: true,
+      warrantyOrInvoice: true,
+      installmentsText: "10x sem juros",
+      description: "Novo lacrado com garantia e nota fiscal.",
+      sellerAccountAgeDays: 900,
+      sellerCompletedSales: 500,
+      isExample: false,
+      sourceLabel: "Real",
+      radarAngleDeg: 120,
+      radarRadiusPct: 40,
+      postedLabel: "Agora",
+    },
+    {
+      id: "expensive-new",
+      title: "iPhone 13 128GB novo",
+      category: "Celulares",
+      marketplace: "Lojas BR",
+      merchantName: "Magalu",
+      city: "São Paulo - SP",
+      distanceKm: 12,
+      price: 3199,
+      description: "Novo com garantia.",
+      sellerAccountAgeDays: 900,
+      sellerCompletedSales: 400,
+      isExample: false,
+      sourceLabel: "Real",
+      radarAngleDeg: 220,
+      radarRadiusPct: 60,
+      postedLabel: "Agora",
+    },
+  ]);
+
+  const sorted = sortListingsLowestPriceFirst(items);
+  assert.equal(sorted[0].id, "cheap-risky");
+  const newItem = sorted.find((i) => i.id === "balanced-winner")!;
+  assert.equal(newItem.conditionPeerStats.groupLabel, "Novos iguais");
+  assert.equal(newItem.conditionPeerStats.count, 2);
+  assert.equal(newItem.conditionPeerStats.median, 2899);
+
+  const picks = pickTwoTopHighlights(sorted, null);
+  assert.equal(picks.cheapest?.listing.id, "cheap-risky");
+  assert.equal(picks.bestCondition?.listing.id, "balanced-winner");
+  assert.ok(picks.cheapest?.reasonLine.length);
+  assert.ok(picks.bestCondition?.reasonLine.length);
+});
+
