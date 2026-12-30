@@ -275,3 +275,26 @@
   }
   setInterval(check,2000);setTimeout(check,1500);
 })();
+
+
+// 22:42 teto padrao nao pode deixar so 1-2 anuncios: mostra todos com aviso
+(() => {
+  let done=false;
+  function check(){
+    if(done)return;
+    const heading=Array.from(document.querySelectorAll("h2")).find((h)=>/Anuncios reais no Radar/.test(h.textContent.normalize("NFD").replace(/[\u0300-\u036f]/g,"")));
+    const shown=heading?Number((heading.textContent.match(/\((\d+)\)/)||[])[1]||0):0;
+    const unique=Number((document.body.textContent.match(/(\d+)\s*unico\(s\)/)||[])[1]||0);
+    if(unique>=10 && shown>0 && shown<=2){
+      const teto=Array.from(document.querySelectorAll("button")).find((b)=>/^Ate R\$/.test(b.textContent.trim()));
+      if(teto){done=true;teto.click();
+        let note=document.getElementById("pvsr-teto-note");
+        if(!note){note=document.createElement("section");note.id="pvsr-teto-note";note.style.cssText="margin:14px auto;max-width:1180px;padding:14px;border:2px solid #34d399;border-radius:16px;background:rgba(8,24,18,.95);color:#e8eef7;font-family:system-ui";document.body.prepend(note);}
+        note.textContent="Achei "+unique+" anuncios, mas o teto de caixa estava mostrando so "+shown+". Tirei esse filtro da lista e mostrei todos, menor preco no topo. O teto continua valendo como referencia de caixa.";
+      }
+    }
+  }
+  setInterval(check,2000);
+})();
+
+(() => { let done=false; setInterval(()=>{ if(done)return; const heading=Array.from(document.querySelectorAll("h2")).find((h)=>/Anuncios reais no Radar/.test(h.textContent.normalize("NFD").replace(/[\u0300-\u036f]/g,""))); const shown=heading?Number((heading.textContent.match(/\((\d+)\)/)||[])[1]||0):0; const unique=Number((document.body.textContent.match(/(\d+)\s*unico\(s\)/)||[])[1]||0); if(unique>=10&&shown>0&&shown<=2){ const teto=Array.from(document.querySelectorAll("button")).find((b)=>/^ate r\$/.test(b.textContent.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""))); if(teto){done=true;teto.click();} } },2000); })();
