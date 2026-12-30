@@ -73,6 +73,7 @@ import {
   type DiskCategorySlot,
   type DiskSculptureId,
 } from "./utils/radar3dMath";
+import { resolveRadarObject, type RadarObjectId } from "./utils/radarObjectResolver";
 import { RadarScanner2D } from "./components/RadarScanner2D";
 import { RadarAssistantBar } from "./components/RadarAssistantBar";
 import { QuickImportRealAd } from "./components/QuickImportRealAd";
@@ -505,7 +506,36 @@ export default function App() {
       const effectiveQuery = overrides?.query ?? query;
       const effectiveCity = overrides?.city ?? city;
       const effectiveBudget = overrides?.budget ?? budget;
-      const effectiveCategory = overrides?.category ?? selectedCategory;
+
+      // Harmonize active 3D sculpture & category label with the searched product (e.g., "playstation 5" -> Games / console)
+      const inferredObj = resolveRadarObject({ query: effectiveQuery });
+      const objToSlot: Partial<Record<RadarObjectId, { cat: CategoryId; sculpt: DiskSculptureId }>> = {
+        celular: { cat: "Celulares", sculpt: "celular" },
+        videogame: { cat: "Games", sculpt: "console" },
+        carro: { cat: "Veículos", sculpt: "carro" },
+        moto: { cat: "Veículos", sculpt: "moto" },
+        notebook: { cat: "Eletrônicos", sculpt: "notebook" },
+        relogio: { cat: "Eletrônicos", sculpt: "relogio" },
+        tenis: { cat: "Moda", sculpt: "tenis" },
+        sofa: { cat: "Móveis", sculpt: "sofa" },
+        mesa: { cat: "Móveis", sculpt: "sofa" },
+        cama: { cat: "Móveis", sculpt: "sofa" },
+        geladeira: { cat: "Casa", sculpt: "sofa" },
+        fogao: { cat: "Casa", sculpt: "sofa" },
+        ar_condicionado: { cat: "Casa", sculpt: "sofa" },
+        tv: { cat: "Eletrônicos", sculpt: "notebook" },
+        pc: { cat: "Eletrônicos", sculpt: "notebook" },
+        tablet: { cat: "Eletrônicos", sculpt: "notebook" },
+        camera: { cat: "Eletrônicos", sculpt: "notebook" },
+        fone: { cat: "Eletrônicos", sculpt: "celular" },
+      };
+      const matchedSlot = effectiveQuery.trim() ? objToSlot[inferredObj.id] : undefined;
+      const effectiveCategory = overrides?.category ?? matchedSlot?.cat ?? selectedCategory;
+      if (matchedSlot) {
+        if (!overrides?.category) setSelectedCategory(matchedSlot.cat);
+        setActiveSculptureId(matchedSlot.sculpt);
+      }
+
       const effectiveUrls = buildMarketplaceSearchUrls(
         effectiveQuery || effectiveCategory,
         effectiveCity,
@@ -1604,6 +1634,9 @@ export default function App() {
                   onSelectPin={handleSelectPinAndOpenCard}
                   radiusKm={radiusKm}
                   city={city}
+                  query={query}
+                  selectedCategory={selectedCategory}
+                  activeSculptureId={activeSculptureId}
                 />
 
                 <RadarAssistantBar briefing={radarBriefing} isScanning={isScanning} />

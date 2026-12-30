@@ -18,9 +18,16 @@
     timerHandle: null,
     startedAt: 0,
     activeTabId: null,
+    activeTabTitle: "",
+    isScanning: false,
   };
 
   const els = {
+    radar2dScope: document.getElementById("radar2dScope"),
+    radarCenterObj: document.getElementById("radarCenterObj"),
+    radarCenterCaption: document.getElementById("radarCenterCaption"),
+    radarTargetCount: document.getElementById("radarTargetCount"),
+    radarPinsLayer: document.getElementById("radarPinsLayer"),
     btnToggleSettings: document.getElementById("btnToggleSettings"),
     settingsPanel: document.getElementById("settingsPanel"),
     inputApiBase: document.getElementById("inputApiBase"),
@@ -51,6 +58,30 @@
     comparePanel: document.getElementById("comparePanel"),
     listingsContainer: document.getElementById("listingsContainer"),
   };
+
+  function syncSidepanelRadar(items) {
+    if (!window.PVSRRadar2D || !els.radarCenterObj) return;
+    const list = Array.isArray(items) ? items : state.listings;
+    const queryText =
+      (els.inputAiSearch && els.inputAiSearch.value.trim()) ||
+      (list[0] && list[0].title) ||
+      state.activeTabTitle ||
+      "";
+    window.PVSRRadar2D.renderRadar2D({
+      scopeEl: els.radar2dScope,
+      centerWrap: els.radarCenterObj,
+      pinsWrap: els.radarPinsLayer,
+      captionEl: els.radarCenterCaption,
+      countEl: els.radarTargetCount,
+      queryText,
+      items: list,
+      isScanning: state.isScanning,
+      onSelectIndex: (idx) => {
+        const card = document.getElementById(`pvsr-ad-card-${idx + 1}`);
+        if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
+      },
+    });
+  }
 
   function formatBRL(value) {
     const num = Number(value) || 0;
@@ -242,6 +273,10 @@
       22
     );
 
+    state.activeTabTitle = tab.title || state.activeTabTitle;
+    state.isScanning = true;
+    syncSidepanelRadar();
+
     try {
       const response = await sendToTab(
         tab.id,
@@ -271,6 +306,7 @@
         state.referenceInfo = await fetchLiveReferenceIfConfigured(inferredQuery);
       }
 
+      state.isScanning = false;
       renderAll();
 
       if (merged.length === 0) {
@@ -289,7 +325,9 @@
       els.scanNotice.textContent = msg;
       finishWorkBanner(msg, true);
     } finally {
+      state.isScanning = false;
       els.btnStopScan.classList.add("hidden");
+      syncSidepanelRadar();
     }
   }
 
@@ -513,6 +551,7 @@
 
     renderHighlights(highlights);
     renderComparePanel(filtered);
+    syncSidepanelRadar(filtered);
 
     els.listingsContainer.textContent = "";
     if (filtered.length === 0) {
@@ -521,6 +560,7 @@
 
     filtered.forEach((item, index) => {
       const card = document.createElement("article");
+      card.id = `pvsr-ad-card-${index + 1}`;
       card.className = `pvsr-ad-card${index === 0 ? " top-cheapest" : ""}`;
 
       // Foto grande no topo
@@ -806,6 +846,9 @@
   });
 
   els.btnAiSearch.addEventListener("click", runAiFreeSearch);
+  els.inputAiSearch.addEventListener("input", () => {
+    syncSidepanelRadar();
+  });
   els.inputAiSearch.addEventListener("keydown", (e) => {
     if (e.key === "Enter") runAiFreeSearch();
   });
@@ -835,11 +878,22 @@
     }
   });
 
-  // Restaura URL configurada
+  // Restaura URL configurada e detecta produto na aba ativa para o Radar 2D inicial
   chrome.storage.local.get([STORAGE_KEY_API], (result) => {
     if (result && typeof result[STORAGE_KEY_API] === "string") {
       state.apiBase = result[STORAGE_KEY_API];
       els.inputApiBase.value = state.apiBase;
     }
   });
+
+  if (chrome.tabs && typeof chrome.tabs.query === "function") {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      if (tabs && tabs[0] && tabs[0].title) {
+        state.activeTabTitle = tabs[0].title;
+      }
+      syncSidepanelRadar();
+    });
+  } else {
+    syncSidepanelRadar();
+  }
 })();

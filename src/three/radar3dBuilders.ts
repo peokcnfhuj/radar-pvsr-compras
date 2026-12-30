@@ -420,33 +420,33 @@ export function buildCategorySculpture3D(
 ): THREE.Group {
   const root = new THREE.Group();
   const goldMat = new THREE.MeshPhysicalMaterial({
-    color: 0xd8b448,
-    metalness: 0.92,
-    roughness: 0.2,
-    clearcoat: 0.45,
+    color: 0xc9a038,
+    metalness: 0.84,
+    roughness: 0.28,
+    clearcoat: 0.22,
   });
   const titaniumMat = new THREE.MeshPhysicalMaterial({
-    color: 0x263449,
-    metalness: 0.82,
-    roughness: 0.26,
-    clearcoat: 0.35,
+    color: 0x243245,
+    metalness: 0.76,
+    roughness: 0.32,
+    clearcoat: 0.2,
   });
   const darkMetalMat = new THREE.MeshStandardMaterial({
-    color: 0x182232,
-    metalness: 0.78,
-    roughness: 0.3,
+    color: 0x16202e,
+    metalness: 0.72,
+    roughness: 0.36,
   });
   const matteRubberMat = new THREE.MeshStandardMaterial({
     color: 0x0e1219,
-    metalness: 0.06,
-    roughness: 0.9,
+    metalness: 0.05,
+    roughness: 0.92,
   });
   const accentGlowMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(accentHex),
     emissive: new THREE.Color(accentHex),
-    emissiveIntensity: 0.6,
-    roughness: 0.22,
-    metalness: 0.2,
+    emissiveIntensity: 0.38,
+    roughness: 0.3,
+    metalness: 0.18,
   });
 
   switch (id) {
@@ -630,9 +630,9 @@ export function buildCategorySculpture3D(
 
       // Sleek curved LED headlight bar & sculpted taillight strip
       const headMat = new THREE.MeshStandardMaterial({
-        color: 0xfef9c3,
-        emissive: 0xfef08a,
-        emissiveIntensity: 1.15,
+        color: 0xf6df9c,
+        emissive: 0xe5be5c,
+        emissiveIntensity: 0.65,
       });
       for (const hz of [-0.15, 0.15]) {
         const light = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.08, 4, 8), headMat);
@@ -642,7 +642,7 @@ export function buildCategorySculpture3D(
       }
       const tailBar = new THREE.Mesh(
         new THREE.CapsuleGeometry(0.018, 0.38, 4, 8),
-        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 1.0 }),
+        new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0xef4444, emissiveIntensity: 0.65 }),
       );
       tailBar.rotation.x = Math.PI / 2;
       tailBar.position.set(-0.655, 0.295, 0);
@@ -754,7 +754,7 @@ export function buildCategorySculpture3D(
 
       const headlight = new THREE.Mesh(
         new THREE.SphereGeometry(0.072, 16, 12),
-        new THREE.MeshStandardMaterial({ color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 1.25 }),
+        new THREE.MeshStandardMaterial({ color: 0xbae6fd, emissive: 0x38bdf8, emissiveIntensity: 0.68 }),
       );
       headlight.position.set(0.38, 0.62, 0);
       root.add(headlight);
@@ -771,10 +771,10 @@ export function buildCategorySculpture3D(
 
     case "notebook": {
       const aluMat = new THREE.MeshPhysicalMaterial({
-        color: 0xdbe4ef,
-        metalness: 0.88,
-        roughness: 0.2,
-        clearcoat: 0.35,
+        color: 0xaab8c8,
+        metalness: 0.8,
+        roughness: 0.32,
+        clearcoat: 0.16,
       });
 
       // Machined unibody rounded aluminum deck
@@ -925,7 +925,7 @@ export function buildCategorySculpture3D(
       soleGeo.translate(0, 0.025, -0.165);
       const sole = new THREE.Mesh(
         soleGeo,
-        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.58, metalness: 0.05 }),
+        new THREE.MeshStandardMaterial({ color: 0xc2cddb, roughness: 0.68, metalness: 0.04 }),
       );
       root.add(sole);
 
@@ -980,7 +980,7 @@ export function buildCategorySculpture3D(
       root.add(tongue);
 
       // 4 rounded tubular shoelaces
-      const laceMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 });
+      const laceMat = new THREE.MeshStandardMaterial({ color: 0xd2dce8, roughness: 0.88 });
       for (let i = 0; i < 4; i++) {
         const lace = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.24, 4, 8), laceMat);
         lace.rotation.x = Math.PI / 2;
@@ -1091,16 +1091,16 @@ export function buildCategorySculpture3D(
 
     case "console": {
       const shellWhiteMat = new THREE.MeshPhysicalMaterial({
-        color: 0xe6edf5,
-        roughness: 0.28,
-        metalness: 0.1,
-        clearcoat: 0.45,
+        color: 0xc3cfdd,
+        roughness: 0.36,
+        metalness: 0.12,
+        clearcoat: 0.22,
       });
       const glossyCoreMat = new THREE.MeshPhysicalMaterial({
         color: 0x090e18,
-        roughness: 0.1,
-        metalness: 0.6,
-        clearcoat: 1.0,
+        roughness: 0.16,
+        metalness: 0.55,
+        clearcoat: 0.72,
       });
 
       // Stepped metallic display stand
@@ -1306,18 +1306,18 @@ export function buildCityScenery3D(
   canopiesInst.receiveShadow = true;
   sceneryGroup.add(trunksInst, canopiesInst);
 
-  // 3. Street Lamp Posts with warm golden lantern bulbs & road glow halos
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.78, roughness: 0.32 });
+  // 3. Street Lamp Posts with warm amber lantern bulbs & road glow halos
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.74, roughness: 0.36 });
   const bulbMat = new THREE.MeshStandardMaterial({
-    color: 0xfef3c7,
-    emissive: 0xf59e0b,
-    emissiveIntensity: 1.4,
-    roughness: 0.15,
+    color: 0xf5d98a,
+    emissive: 0xd99b26,
+    emissiveIntensity: 0.75,
+    roughness: 0.22,
   });
   const poolMat = new THREE.MeshBasicMaterial({
-    color: 0xf3c969,
+    color: 0xd4af37,
     transparent: true,
-    opacity: 0.16,
+    opacity: 0.12,
     depthWrite: false,
   });
 
@@ -1349,15 +1349,15 @@ export function buildCityScenery3D(
     sceneryGroup.add(lampGroup);
   }
 
-  // 4. Soft Translucent 3D Clouds drifting gently above the outer rim
+  // 4. Subtle Twilight Atmospheric Clouds drifting gently above the outer rim (no harsh white glare)
   const cloudMat = new THREE.MeshStandardMaterial({
-    color: 0xdbeafe,
-    emissive: 0x1e3a5f,
-    emissiveIntensity: 0.2,
-    roughness: 0.95,
+    color: 0x64748b,
+    emissive: 0x0f172a,
+    emissiveIntensity: 0.12,
+    roughness: 0.96,
     metalness: 0,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.24,
     depthWrite: false,
   });
 
@@ -1436,29 +1436,29 @@ export function buildListingStructure3D(params: {
   lockRing.position.y = 0.032;
   group.add(lockRing);
 
-  // Architectural mini deal-store pavilion (3 parts: main glass core, roof canopy, glowing trim)
-  const height = listing.isOpportunity ? 0.72 : 0.56;
+  // Sculpted hexagonal architectural locator tower (sleeker than a raw box)
+  const height = listing.isOpportunity ? 0.68 : 0.52;
   const body = new THREE.Mesh(
-    new THREE.BoxGeometry(0.32, height, 0.32),
+    new THREE.CylinderGeometry(0.16, 0.21, height, 6),
     new THREE.MeshStandardMaterial({
       color: 0x111c2b,
       emissive: colorInt,
-      emissiveIntensity: isLocked ? 0.42 : 0.18,
-      metalness: 0.62,
-      roughness: 0.24,
+      emissiveIntensity: isLocked ? 0.34 : 0.14,
+      metalness: 0.64,
+      roughness: 0.28,
     }),
   );
   body.position.y = 0.05 + height / 2;
   group.add(body);
 
   const roof = new THREE.Mesh(
-    new THREE.BoxGeometry(0.38, 0.06, 0.38),
+    new THREE.CylinderGeometry(0.22, 0.19, 0.06, 6),
     new THREE.MeshStandardMaterial({
       color: colorInt,
       emissive: colorInt,
-      emissiveIntensity: 0.5,
-      metalness: 0.5,
-      roughness: 0.25,
+      emissiveIntensity: 0.36,
+      metalness: 0.52,
+      roughness: 0.28,
     }),
   );
   roof.position.y = 0.05 + height + 0.03;
@@ -1466,15 +1466,15 @@ export function buildListingStructure3D(params: {
 
   // Vertical radar beacon spire
   const beaconBeam = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.018, 0.032, 0.55, 8),
+    new THREE.CylinderGeometry(0.016, 0.028, 0.52, 8),
     new THREE.MeshBasicMaterial({
       color: colorInt,
       transparent: true,
-      opacity: isLocked ? 0.75 : 0.35,
+      opacity: isLocked ? 0.68 : 0.3,
       depthWrite: false,
     }),
   );
-  beaconBeam.position.y = 0.05 + height + 0.34;
+  beaconBeam.position.y = 0.05 + height + 0.32;
   group.add(beaconBeam);
 
   // Numbered clickable pin floating cleanly above the building

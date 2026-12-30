@@ -52,6 +52,32 @@
     </div>
 
     <main class="pvsr-main">
+      <!-- Radar 2D com Desenho do Objeto Buscado (nunca vazio) -->
+      <section class="pvsr-card pvsr-radar-card" aria-label="Radar 2D de Oportunidades">
+        <div class="pvsr-radar-head">
+          <span class="pvsr-section-title" style="margin:0">Radar 2D · Objeto em foco</span>
+          <span id="radarTargetCount" class="pvsr-radar-count">0/0 alvos</span>
+        </div>
+        <div id="radar2dScope" class="pvsr-radar-scope">
+          <div class="pvsr-radar-ring r1"></div>
+          <div class="pvsr-radar-ring r2"></div>
+          <div class="pvsr-radar-ring r3"></div>
+          <div class="pvsr-radar-axis v"></div>
+          <div class="pvsr-radar-axis h"></div>
+          <div class="pvsr-radar-echo"></div>
+          <div class="pvsr-radar-beam"></div>
+          <span class="pvsr-radar-cardinal n">N</span>
+          <span class="pvsr-radar-cardinal l">L</span>
+          <span class="pvsr-radar-cardinal s">S</span>
+          <span class="pvsr-radar-cardinal o">O</span>
+          <div class="pvsr-radar-center">
+            <div id="radarCenterObj" class="pvsr-radar-center-icon"></div>
+            <div id="radarCenterCaption" class="pvsr-radar-caption">Em foco: Celular</div>
+          </div>
+          <div id="radarPinsLayer" class="pvsr-radar-pins"></div>
+        </div>
+      </section>
+
       <!-- Ações de Varredura da Aba Aberta -->
       <section class="pvsr-card">
         <div class="pvsr-section-title">Varredura da aba aberta (sua conta já logada)</div>
@@ -116,6 +142,7 @@
       <section id="listingsContainer" class="pvsr-list"></section>
     </main>
 
+    <script src="radar2d.js"></script>
     <script src="sidepanel.js"></script>
   </body>
 </html>

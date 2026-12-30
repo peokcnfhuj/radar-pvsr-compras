@@ -165,7 +165,7 @@ export const RadarDisk3D: React.FC<RadarDisk3DProps> = ({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 0.94;
     renderer.setPixelRatio(quality.pixelRatioCap);
     renderer.setSize(initW, initH, false);
     renderer.shadowMap.enabled = quality.enableShadows;
@@ -179,12 +179,13 @@ export const RadarDisk3D: React.FC<RadarDisk3DProps> = ({
     mountEl.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x05080f, 0.022);
+    scene.fog = new THREE.FogExp2(0x05080f, 0.02);
 
-    // Mandatory studio environment map for crisp metallic gold rim & glossy vehicle reflections
+    // Calibrated studio environment map (controlled intensity avoids harsh white specular blowouts)
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envTarget.texture;
+    scene.environmentIntensity = 0.44;
     pmremGenerator.dispose();
 
     const initPose = computeResponsiveCameraPose(initW, initH);
@@ -210,11 +211,11 @@ export const RadarDisk3D: React.FC<RadarDisk3DProps> = ({
     };
     controls.addEventListener("start", onControlsStart);
 
-    // 3-point warm/cool studio lighting rig
-    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x0b1519, 0.9);
+    // Balanced 3-point warm/cool studio lighting rig (grounded reflections, zero white glare)
+    const hemiLight = new THREE.HemisphereLight(0x7ca6cc, 0x091118, 0.6);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff4d6, 1.9);
+    const keyLight = new THREE.DirectionalLight(0xfbe8c2, 1.32);
     keyLight.position.set(7.5, 11.5, 6.5);
     keyLight.castShadow = quality.enableShadows;
     if (quality.enableShadows) {
@@ -230,11 +231,11 @@ export const RadarDisk3D: React.FC<RadarDisk3DProps> = ({
     }
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x10e88a, 0.85);
+    const rimLight = new THREE.DirectionalLight(0x10e88a, 0.68);
     rimLight.position.set(-7, 5, -6);
     scene.add(rimLight);
 
-    const centerGlow = new THREE.PointLight(0x10e88a, 1.35, 11, 1.6);
+    const centerGlow = new THREE.PointLight(0x10e88a, 0.88, 10, 1.8);
     centerGlow.position.set(0, 1.4, 0);
     scene.add(centerGlow);
 
@@ -270,11 +271,11 @@ export const RadarDisk3D: React.FC<RadarDisk3DProps> = ({
     diskMesh.receiveShadow = true;
     turntableGroup.add(diskMesh);
 
-    // 2. Sculpted brushed metallic Golden Rim around the disk
+    // 2. Sculpted satin brushed-gold rim around the disk
     const goldRimMat = new THREE.MeshStandardMaterial({
-      color: 0xd4af37,
-      metalness: 0.92,
-      roughness: 0.22,
+      color: 0xc89f38,
+      metalness: 0.84,
+      roughness: 0.3,
     });
     const goldRim = new THREE.Mesh(
       new THREE.TorusGeometry(DISK_RADIUS + 0.06, 0.12, 16, 72),
@@ -334,11 +335,11 @@ export const RadarDisk3D: React.FC<RadarDisk3DProps> = ({
     sweepSector.rotation.x = -Math.PI / 2;
     sweepGroup.add(sweepSector);
 
-    // Crisp leading laser edge of the radar beam
+    // Crisp leading emerald sweep edge of the radar beam
     const leadLineMat = new THREE.MeshBasicMaterial({
-      color: 0x6ee7b7,
+      color: 0x34d399,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.78,
       depthWrite: false,
     });
     const leadLine = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.015, DISK_RADIUS - 0.16), leadLineMat);
