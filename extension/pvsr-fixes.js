@@ -686,3 +686,22 @@
   bar.appendChild(row);
   listings.parentElement.insertBefore(bar, listings);
 })();
+
+
+// 22:30 anti-piscar + alcance na extensao
+(() => {
+  const style=document.createElement("style");style.textContent=".pvsr-ad-card{animation:none!important;transition:none!important}";document.head.appendChild(style);
+  const input=document.getElementById("inputAiSearch");const listings=document.getElementById("listingsContainer");
+  if(!input||!listings)return;
+  const bar=document.createElement("section");
+  bar.style.cssText="margin:12px;padding:12px;border:2px solid rgba(52,211,153,.55);border-radius:14px;background:rgba(8,24,18,.95);color:#e8eef7";
+  bar.innerHTML="<strong style='color:#34d399'>Alcance da procura</strong><div style='font-size:13px;margin:6px 0'>Um estado so, Brasil todo ou Internacional. No estado, abro a OLX daquele estado; internacional, AliExpress com pais/moeda so quando divulgado.</div>";
+  const row=document.createElement("div");row.style.cssText="display:flex;gap:6px;flex-wrap:wrap;align-items:center";
+  const select=document.createElement("select");select.style.cssText="padding:8px;border-radius:10px;background:#0b0f18;color:#fff";
+  ["SP","RJ","MG","BA","PR","RS","SC","GO","CE","PE","DF"].forEach((uf)=>{const o=document.createElement("option");o.value=uf;o.textContent=uf;select.appendChild(o);});
+  const open=(url)=>{try{chrome.tabs.create({url});}catch{window.open(url,"_blank");}};
+  [["Cidade/Estado",()=>open("https://www.olx.com.br/estado-"+select.value.toLowerCase()+"?q="+encodeURIComponent(input.value.trim()||"iphone 13"))],["Brasil todo",()=>open("https://www.olx.com.br/brasil?q="+encodeURIComponent(input.value.trim()||"iphone 13"))],["Internacional",()=>open("https://pt.aliexpress.com/wholesale?SearchText="+encodeURIComponent(input.value.trim()||"iphone 13"))]].forEach(([label,fn])=>{
+    const b=document.createElement("button");b.type="button";b.textContent=label;b.style.cssText="cursor:pointer;border-radius:999px;padding:7px 14px;font-weight:800;border:1px solid rgba(52,211,153,.7);background:#141824;color:#a7f3d0";b.addEventListener("click",fn);row.appendChild(b);
+  });
+  row.appendChild(select);bar.appendChild(row);listings.parentElement.insertBefore(bar,listings);
+})();
