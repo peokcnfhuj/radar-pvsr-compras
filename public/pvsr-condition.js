@@ -117,3 +117,68 @@
     if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA") && el.value && el.value.length >= 3) show(el.value);
   }, true);
 })();
+
+
+// 22:22 procurar em somente um marketplace
+(() => {
+  const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const markets = [
+    { id: "todos", label: "Todos", keys: [], url: null },
+    { id: "facebook", label: "Facebook Marketplace", keys: ["facebook"], url: (q) => "https://www.facebook.com/marketplace/search/?query=" + encodeURIComponent(q) },
+    { id: "mercadolivre", label: "Mercado Livre", keys: ["mercado livre", "mercadolivre"], url: (q) => "https://lista.mercadolivre.com.br/" + encodeURIComponent(q).replace(/%20/g, "-") },
+    { id: "shopee", label: "Shopee", keys: ["shopee"], url: (q) => "https://shopee.com.br/search?keyword=" + encodeURIComponent(q) },
+    { id: "olx", label: "OLX", keys: ["olx"], url: (q) => "https://www.olx.com.br/brasil?q=" + encodeURIComponent(q) },
+    { id: "aliexpress", label: "AliExpress", keys: ["aliexpress"], url: (q) => "https://pt.aliexpress.com/wholesale?SearchText=" + encodeURIComponent(q) },
+    { id: "lojas", label: "Lojas BR", keys: ["kabum", "amazon", "buscape", "zoom", "americanas", "magazine", "fast shop", "trocafone"], url: null }
+  ];
+  let chosen = "todos";
+  const bar = document.createElement("section");
+  bar.id = "pvsr-market-bar";
+  bar.style.cssText = "margin:14px auto;max-width:1180px;padding:14px;border:2px solid rgba(96,165,250,.55);border-radius:16px;background:rgba(10,16,30,.95);color:#e8eef7;font-family:system-ui";
+  bar.innerHTML = "<strong style='color:#93c5fd;font-size:17px'>Procurar em somente um marketplace</strong><div style='font-size:13px;margin:6px 0;line-height:1.5'>Escolha um so: a varredura mostra so anuncios daquele lugar, sem misturar outro escondido. Se ele bloquear leitura direta, abro a busca real filtrada nele e aviso.</div>";
+  const row = document.createElement("div"); row.style.cssText = "display:flex;gap:8px;flex-wrap:wrap";
+  const msg = document.createElement("div"); msg.style.cssText = "margin-top:10px;font-size:14px;line-height:1.6";
+  markets.forEach((m) => {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = m.label; b.dataset.market = m.id;
+    b.style.cssText = "cursor:pointer;border-radius:999px;padding:8px 16px;font-weight:800;border:1px solid rgba(147,197,253,.7);background:#141824;color:#bfdbfe";
+    b.addEventListener("click", () => { chosen = m.id; apply(); });
+    row.appendChild(b);
+  });
+  bar.append(row, msg);
+  function query() {
+    const inputs = Array.from(document.querySelectorAll("input"));
+    const product = inputs.find((i) => /produto|modelo|iphone/i.test(i.placeholder || "")) || inputs.find((i) => i.value && i.value.length >= 3 && !/^\d+$/.test(i.value));
+    return product ? product.value.trim() : "iphone 13";
+  }
+  function apply() {
+    if (!document.getElementById("pvsr-market-bar")) document.body.prepend(bar);
+    row.querySelectorAll("button").forEach((b) => { b.style.background = b.dataset.market === chosen ? "#60a5fa" : "#141824"; b.style.color = b.dataset.market === chosen ? "#0b1e3a" : "#bfdbfe"; });
+    const list = document.querySelector("[aria-label='Lista de anuncios analisados']") || document.body;
+    const cards = Array.from(list.querySelectorAll("article")).filter((a) => /R\$/.test(a.textContent) && /Comprar|Comparar/.test(a.textContent));
+    const market = markets.find((m) => m.id === chosen);
+    let shown = 0;
+    cards.forEach((card) => {
+      const t = norm(card.textContent);
+      const match = chosen === "todos" || market.keys.some((k) => t.includes(k));
+      if (match) shown += 1;
+      if (chosen !== "todos") card.style.display = match ? "" : "none";
+      else if (card.dataset.pvsrMarketHidden) { card.style.display = ""; delete card.dataset.pvsrMarketHidden; }
+      if (chosen !== "todos" && !match) card.dataset.pvsrMarketHidden = "1";
+    });
+    msg.innerHTML = "";
+    const p = document.createElement("div");
+    if (chosen === "todos") p.textContent = "Procurando em todos os marketplaces e lojas. Cada anuncio mostra de onde veio.";
+    else if (shown > 0) p.textContent = "Somente " + market.label + ": " + shown + " anuncio(s) desse lugar exibido(s). Nenhum outro marketplace misturado.";
+    else p.textContent = "Somente " + market.label + ": nenhum anuncio dele foi lido direto aqui (ele bloqueia leitura sem login/conta). Nao misturei resultado de outro lugar. Abra a busca real filtrada nele, logado, e use a extensao PVSR na pagina.";
+    msg.appendChild(p);
+    if (chosen !== "todos" && market.url) {
+      const a = document.createElement("a");
+      a.href = market.url(query()); a.target = "_blank"; a.rel = "noreferrer";
+      a.textContent = "Abrir busca de \"" + query() + "\" somente no " + market.label;
+      a.style.cssText = "display:inline-block;margin-top:10px;padding:9px 18px;border-radius:999px;background:#60a5fa;color:#0b1e3a;font-weight:800;text-decoration:none";
+      msg.appendChild(a);
+    }
+  }
+  new MutationObserver(() => setTimeout(apply, 400)).observe(document.body, { childList: true, subtree: true });
+  apply();
+})();
