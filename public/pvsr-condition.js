@@ -310,3 +310,6 @@
 
 // contador alcance: troca o numero no texto exibido
 (()=>{function tick(){const h=Array.from(document.querySelectorAll('h2')).find(x=>/reais no Radar/.test(x.textContent));const shown=h?Number((h.textContent.match(/\((\d+)\)/)||[])[1]||0):0;const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode()){if(/(Brasil todo|Internacional):\s*\d+\s*anuncio/.test(n.nodeValue.normalize('NFD').replace(/[\u0300-\u036f]/g,''))){const novo=n.nodeValue.replace(/:\s*\d+/,': '+shown);if(n.nodeValue!==novo)n.nodeValue=novo;}}}setInterval(tick,400);})();
+
+// painel: Cidade/Estado so quando um estado so
+(()=>{let mode='brasil';document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('button');if(!b)return;const t=(b.textContent||'').trim();if(/^Cidade\/Estado/.test(t))mode='estado';else if(t==='Brasil todo')mode='brasil';else if(t==='Internacional')mode='internacional';},true);setInterval(()=>{document.querySelectorAll('select').forEach(s=>{const isCity=Array.from(s.options).some(o=>/Sao Paulo - SP/.test(o.text.normalize('NFD').replace(/[\u0300-\u036f]/g,'')))&&!Array.from(s.options).some(o=>/Todo o Brasil/.test(o.text));if(isCity&&s.parentElement)s.parentElement.style.display=(mode==='estado')?'':'none';});},400);})();
