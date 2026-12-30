@@ -38,7 +38,7 @@
     "128": "icons/icon128.png"
   },
   "side_panel": {
-    "default_path": "sidepanel.html"
+    "default_path": "site.html"
   },
   "background": {
     "service_worker": "background.js"
