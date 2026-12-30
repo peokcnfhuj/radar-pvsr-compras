@@ -147,8 +147,8 @@
   bar.append(row, msg);
   function query() {
     const inputs = Array.from(document.querySelectorAll("input"));
-    const product = inputs.find((i) => /produto|modelo|iphone/i.test(i.placeholder || "")) || inputs.find((i) => i.value && i.value.length >= 3 && !/^\d+$/.test(i.value));
-    return product ? product.value.trim() : "iphone 13";
+    const product = inputs.filter((i) => i.value && /[a-zA-Z]/.test(i.value) && i.value.trim().length >= 3).sort((a, b) => a.value.length - b.value.length)[0];
+    const found = inputs.filter((i) => i.value && /[a-zA-Z]/.test(i.value)).sort((a, b) => a.value.length - b.value.length)[0]; return found ? found.value.trim() : "iphone 13";
   }
   function apply() {
     if (!document.getElementById("pvsr-market-bar")) document.body.prepend(bar);
