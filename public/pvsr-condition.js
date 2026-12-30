@@ -247,3 +247,31 @@
   new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(apply,600);}).observe(document.body,{childList:true,subtree:true});
   apply();
 })();
+
+
+// 22:40 nunca esconder tudo: padrao mostra resultado, filtro nao some com anuncio
+(() => {
+  let fixed=false;
+  function unhide(){
+    document.querySelectorAll("article").forEach((a)=>{if(a.style.display==="none")a.style.display="";});
+  }
+  function check(){
+    const heading=Array.from(document.querySelectorAll("h2")).find((h)=>/Anuncios reais no Radar \(0\)/.test(h.textContent.normalize("NFD").replace(/[\u0300-\u036f]/g,"")));
+    const unique=(document.body.textContent.match(/(\d+)\s*unico\(s\)/)||[])[1];
+    const raio=Array.from(document.querySelectorAll("select")).find((s)=>Array.from(s.options).some((o)=>/Todo o Brasil/.test(o.textContent)));
+    if(raio && raio.value!=="Todo o Brasil" && !fixed){
+      const opt=Array.from(raio.options).find((o)=>/Todo o Brasil/.test(o.textContent));
+      if(opt){raio.value=opt.value;raio.dispatchEvent(new Event("change",{bubbles:true}));raio.dispatchEvent(new Event("input",{bubbles:true}));}
+    }
+    if(heading && Number(unique)>0){
+      fixed=true;
+      const click=(label)=>{const b=Array.from(document.querySelectorAll("button")).find((x)=>x.textContent.trim()===label);if(b)b.click();};
+      click("Brasil todo");click("Todos");click("Todas");
+      unhide();
+      let note=document.getElementById("pvsr-unhide-note");
+      if(!note){note=document.createElement("section");note.id="pvsr-unhide-note";note.style.cssText="margin:14px auto;max-width:1180px;padding:14px;border:2px solid #34d399;border-radius:16px;background:rgba(8,24,18,.95);color:#e8eef7;font-family:system-ui";document.body.prepend(note);}
+      note.textContent="O filtro (raio/cidade/alcance/marketplace/condicao) estava escondendo os "+unique+" anuncios achados. Tirei o filtro e mostrei os achados, menor preco no topo.";
+    }
+  }
+  setInterval(check,2000);setTimeout(check,1500);
+})();
