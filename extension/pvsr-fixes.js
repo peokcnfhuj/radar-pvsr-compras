@@ -128,3 +128,48 @@
   }
   new MutationObserver(() => setTimeout(qualitySort, 60)).observe(listings, { childList: true });
 })();
+
+
+// Nunca "0 exibidos" tendo lido anúncios: filtro não esconde tudo em silêncio.
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let fixing = false;
+  function check() {
+    if (fixing) return;
+    const counts = $("summaryCounts");
+    const listings = $("listingsContainer");
+    if (!counts || !listings) return;
+    const m = counts.textContent.match(/^\s*0 exibido\(s\) de (\d+) único/);
+    if (!m || Number(m[1]) === 0 || listings.children.length > 0) return;
+    fixing = true;
+    const budget = $("inputMaxBudget");
+    if (budget && budget.value) { budget.value = ""; budget.dispatchEvent(new Event("input", { bubbles: true })); }
+    const cond = $("selectCondition");
+    if (cond && cond.value !== "Todas") { cond.value = "Todas"; cond.dispatchEvent(new Event("change", { bubbles: true })); }
+    const risk = $("checkNoHighRisk");
+    if (risk && risk.checked) { risk.checked = false; risk.dispatchEvent(new Event("change", { bubbles: true })); }
+    if (listings.children.length === 0 && budget) { budget.value = ""; budget.dispatchEvent(new Event("input", { bubbles: true })); }
+    const notice = $("scanNotice");
+    if (notice) notice.textContent = "O filtro (caixa/condição/risco) estava escondendo todos os " + m[1] + " anúncios lidos. Tirei o filtro e mostrei todos, do menor preço com qualidade ao maior. Caixa e condição são opcionais.";
+    setTimeout(() => { fixing = false; }, 800);
+  }
+  const counts = $("summaryCounts");
+  if (counts) new MutationObserver(() => setTimeout(check, 80)).observe(counts, { childList: true, characterData: true, subtree: true });
+  setInterval(check, 1500);
+})();
+
+
+// Teto absurdo (ex.: IA leu "iphone 13" como caixa de R$ 13) nao pode esconder tudo.
+(() => {
+  const budget = document.getElementById("inputMaxBudget");
+  if (!budget) return;
+  budget.addEventListener("input", () => {
+    const v = Number(budget.value) || 0;
+    if (v > 0 && v < 100) {
+      budget.value = "";
+      budget.dispatchEvent(new Event("input", { bubbles: true }));
+      const notice = document.getElementById("scanNotice");
+      if (notice) notice.textContent = "Ignorei um teto de caixa muito baixo (provavelmente o numero do modelo, ex.: iphone 13). Sem teto: mostrando todos os anuncios lidos.";
+    }
+  });
+})();
