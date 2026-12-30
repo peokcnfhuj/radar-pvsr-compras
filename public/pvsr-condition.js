@@ -319,3 +319,6 @@
 
 // IA entendeu so numero (teto) nao aparece no topo
 (()=>{setInterval(()=>{document.querySelectorAll('section,div').forEach(el=>{if(/^IA entendeu:\s*\d+\s/.test(el.textContent.trim())&&el.textContent.length<300)el.style.display='none';});},500);})();
+
+// ferramentas na busca sem sobrepor: largura total da grade
+(()=>{function norm(s){return (s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'');}setInterval(()=>{document.querySelectorAll('section,div').forEach(el=>{const t=norm(el.textContent).slice(0,60);if(/^(Alcance da procura|Procurar em somente um marketplace|Condicao do produto)/.test(t)&&el.querySelector('button')&&el.textContent.length<900){el.style.gridColumn='1 / -1';el.style.width='min(1100px,94vw)';el.style.maxWidth='94vw';el.style.margin='10px auto';el.style.position='relative';el.style.zIndex='1';}});},600);})();
