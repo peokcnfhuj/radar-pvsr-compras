@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Radar de compras e revendas PVSR",
   "short_name": "Radar PVSR",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Painel lateral do Radar de compras e revendas PVSR para ler anúncios visíveis nos marketplaces abertos no seu navegador, comparar preços reais, alertar golpes e estimar lucro de revenda.",
   "permissions": [
     "sidePanel",
@@ -10,7 +10,7 @@
     "scripting",
     "storage"
   ],
-  "host_permissions": [
+  "optional_host_permissions": ["https://*/*", "http://*/*"], "host_permissions": [
     "https://www.facebook.com/*",
     "https://web.facebook.com/*",
     "https://m.facebook.com/*",
