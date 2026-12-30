@@ -570,3 +570,52 @@
   new MutationObserver(() => setTimeout(refresh, 120)).observe(listings, { childList: true });
   setTimeout(refresh, 600);
 })();
+
+
+// 22:12 condicao na extensao: Novo x Usado x Recondicionado, so entre iguais
+(() => {
+  const listings = document.getElementById("listingsContainer");
+  if (!listings) return;
+  const brl = (v) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
+  const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const parseBRL = (t) => { const m = String(t || "").match(/R\$\s*([\d.]+(?:,\d{2})?)/); return m ? Number(m[1].replace(/\./g, "").replace(",", ".")) : 0; };
+  let chosen = "todas";
+  const labels = { novo: "Novo", usado: "Usado", recondicionado: "Recondicionado", "nao-informada": "Condicao nao informada" };
+  const classify = (text) => { const t = norm(text); if (/recondicionad|refurbished/.test(t)) return "recondicionado"; if (/\busado\b|seminovo|trocafone|muito bom/.test(t)) return "usado"; if (/\bnovo\b|lacrado/.test(t)) return "novo"; return "nao-informada"; };
+  const bar = document.createElement("section");
+  bar.style.cssText = "margin:12px;padding:12px;border:2px solid rgba(212,175,55,.55);border-radius:14px;background:rgba(12,16,26,.95);color:#e8eef7";
+  bar.innerHTML = "<strong style='color:#f3d27a'>Condicao: Novo, Usado ou Recondicionado</strong><div style='font-size:13px;margin:6px 0'>Comparo so entre iguais. Recondicionado barato nao e super oferta contra preco de novo.</div>";
+  const row = document.createElement("div"); row.style.cssText = "display:flex;gap:6px;flex-wrap:wrap";
+  const summary = document.createElement("div"); summary.style.cssText = "margin-top:8px;font-size:13px;line-height:1.6";
+  [["todas","Todas"],["novo","Novo"],["usado","Usado"],["recondicionado","Recondicionado"]].forEach(([value,label]) => {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.dataset.cond = value;
+    b.style.cssText = "cursor:pointer;border-radius:999px;padding:7px 14px;font-weight:800;border:1px solid rgba(212,175,55,.7);background:#141824;color:#f3d27a";
+    b.addEventListener("click", () => { chosen = value; apply(); });
+    row.appendChild(b);
+  });
+  bar.append(row, summary);
+  listings.parentElement.insertBefore(bar, listings);
+  function apply() {
+    row.querySelectorAll("button").forEach((b) => { b.style.background = b.dataset.cond === chosen ? "#34d399" : "#141824"; b.style.color = b.dataset.cond === chosen ? "#06281b" : "#f3d27a"; });
+    const items = Array.from(listings.querySelectorAll(".pvsr-ad-card")).map((card) => ({ card, cond: classify(card.textContent), price: parseBRL((card.querySelector(".pvsr-ad-price") || {}).textContent || "") })).filter((d) => d.price > 0);
+    items.forEach(({ card, cond }) => {
+      if (!card.querySelector(".pvsr-cond-badge")) {
+        const badge = document.createElement("div"); badge.className = "pvsr-cond-badge";
+        badge.style.cssText = "display:inline-block;margin:8px;padding:5px 12px;border-radius:999px;font-weight:800;font-size:12px;background:#172554;color:#93c5fd";
+        badge.textContent = "Condicao: " + labels[cond] + (cond !== "novo" ? " (referencia do novo e outro estado)" : "");
+        card.prepend(badge);
+      }
+      card.style.display = chosen === "todas" || cond === chosen ? "" : "none";
+    });
+    const parts = ["novo","usado","recondicionado","nao-informada"].map((cond) => {
+      const group = items.filter((d) => d.cond === cond).map((d) => d.price).sort((a,b) => a-b);
+      if (!group.length) return labels[cond] + ": nenhum nesta busca";
+      const median = group[Math.floor(group.length/2)];
+      return labels[cond] + ": " + group.length + " | mais barato " + brl(group[0]) + " | vendido do mesmo jeito " + brl(median) + " | comprou a menos " + brl(median-group[0]);
+    });
+    const text = (chosen === "todas" ? "Melhor de cada condicao, separado: " : "Mostrando so " + labels[chosen] + ". ") + parts.join(" || ");
+    if (summary.textContent !== text) summary.textContent = text;
+  }
+  new MutationObserver(() => setTimeout(apply, 150)).observe(listings, { childList: true });
+  apply();
+})();
