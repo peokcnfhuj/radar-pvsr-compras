@@ -1,0 +1,13 @@
+# Radar de compras e revendas PVSR
+
+> O Radar de compras e revendas PVSR compara preços em marketplaces, ajuda a identificar sinais de golpe e estima revenda e lucro antes da compra, em português do Brasil.
+
+## Páginas principais
+- [Início](https://radar-pvsr-compras-nine.vercel.app/): busca e comparação de preços.
+- [Sobre](https://radar-pvsr-compras-nine.vercel.app/sobre.html): o que é, como funciona e perguntas frequentes.
+- [Blog](https://radar-pvsr-compras-nine.vercel.app/blog.html): guias de compra segura e revenda.
+- [Contato](https://radar-pvsr-compras-nine.vercel.app/contato.html)
+- [Privacidade](https://radar-pvsr-compras-nine.vercel.app/privacidade.html)
+- [Termos](https://radar-pvsr-compras-nine.vercel.app/termos.html)
+
+Atualizado em 30/12/2026. Preços e disponibilidade mudam; confirme sempre na loja antes de comprar.
